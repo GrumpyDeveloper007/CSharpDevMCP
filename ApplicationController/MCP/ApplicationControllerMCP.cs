@@ -13,7 +13,7 @@ namespace ApplicationController.MCP;
 /// Provides MCP tools for interacting with the application under test, such as getting snapshots, clicking elements, and setting text.
 /// </summary>
 [McpServerToolType]
-public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBuilder _snapshotBuilder, ElementRegistry _elementRegistry)
+public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactSnapshotBuilder _snapshotBuilder, ElementRegistry _elementRegistry)
 {
     [McpServerTool, Description("Get a Snapshot of the application")]
     public string GetSnapshot()

@@ -17,6 +17,7 @@ public class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxDepth = 1
         _elementRegistry.ClearWindow(windowHandle);
 
         var sb = new StringBuilder();
+        AppendSnapshotHeader(sb);
         var systemMenuRefId = _elementRegistry.RegisterSystemMenuIcon(windowHandle);
         sb.AppendLine($"- button \"Window system menu icon\" [ref={systemMenuRefId}] [right-click]");
         var systemMenuItems = _elementRegistry.GetCachedSystemMenuItems(windowHandle);
@@ -27,8 +28,7 @@ public class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxDepth = 1
             {
                 var item = systemMenuItems[position];
                 var refId = _elementRegistry.RegisterSystemMenuCommand(windowHandle, position, item.Command, item.IsEnabled);
-                var disabled = item.IsEnabled ? string.Empty : " [disabled]";
-                sb.AppendLine($"  - menuitem \"{EscapeName(item.Name)}\" [ref={refId}]{disabled}");
+                sb.AppendLine(BuildSystemMenuItemLine(item.Name, refId, item.IsEnabled));
             }
         }
         BuildElementSnapshot(sb, windowHandle, root, 0);
@@ -69,7 +69,7 @@ public class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxDepth = 1
         }
     }
 
-    private static string GetText(AutomationElement element)
+    protected static string GetText(AutomationElement element)
     {
         string? text = null;
         // Try Value pattern first (for text inputs)
@@ -93,7 +93,17 @@ public class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxDepth = 1
         return text ?? "";
     }
 
-    private static string BuildElementLine(AutomationElement element, string refId, string? name, string role)
+    protected virtual void AppendSnapshotHeader(StringBuilder sb)
+    {
+    }
+
+    protected virtual string BuildSystemMenuItemLine(string name, string refId, bool isEnabled)
+    {
+        var disabled = isEnabled ? string.Empty : " [disabled]";
+        return $"  - menuitem \"{EscapeName(name)}\" [ref={refId}]{disabled}";
+    }
+
+    protected virtual string BuildElementLine(AutomationElement element, string refId, string? name, string role)
     {
         var parts = new List<string>
     {
@@ -203,7 +213,7 @@ role
         }
     }
 
-    private static List<string> GetStateIndicators(AutomationElement element)
+    protected static List<string> GetStateIndicators(AutomationElement element)
     {
         var states = new List<string>();
 
@@ -286,7 +296,7 @@ role
         return false;
     }
 
-    private static string EscapeName(string name)
+    protected static string EscapeName(string name)
     {
         return name
             .Replace("\\", "\\\\")

@@ -37,9 +37,10 @@ builder.Services
     .WithStdioServerTransport()
     .WithToolsFromAssembly();
 
-builder.Services.AddSingleton<SnapshotBuilder, SnapshotBuilder>();
 builder.Services.AddSingleton<ElementRegistry, ElementRegistry>();
 builder.Services.AddSingleton<SessionManager, SessionManager>();
+builder.Services.AddSingleton<SnapshotBuilder, SnapshotBuilder>();
+builder.Services.AddSingleton<AICompactSnapshotBuilder, AICompactSnapshotBuilder>();
 
 var server = builder.Build();
 
