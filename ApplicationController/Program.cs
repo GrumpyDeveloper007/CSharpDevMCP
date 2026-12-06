@@ -1,4 +1,5 @@
 ﻿using ApplicationController.FlaUI;
+using ApplicationController.MCP;
 using ApplicationController.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -46,11 +47,16 @@ var server = builder.Build();
 
 if (Debugger.IsAttached)
 {
-    var test3 = new SessionManager();
-    var windows = test3.ListWindows();
+    var session = new SessionManager();
+    var registry = new ElementRegistry();
+    var snapshot = new SnapshotBuilder(registry);
+
+    var test = new ApplicationControllerMCP(session, new AICompactSnapshotBuilder(registry), registry);
+    //"CSharpDevMCP (Debugging) - ApplicationControllerMCP.cs* - Microsoft Visual Studio"
+    var appNames = test.GetApplicationsNames();
+    var windows = session.ListWindows();
     var (handle, title, processName) = windows.SingleOrDefault(o => o.title == StaticSettings.SettingValues.ApplicationName);
-    var snapshot = new SnapshotBuilder(new ElementRegistry());
-    var window = test3.GetWindow(handle);
+    var window = session.GetWindow(handle);
     if (window == null)
     {
         Console.WriteLine($"Could not find window with title {StaticSettings.SettingValues.ApplicationName}");

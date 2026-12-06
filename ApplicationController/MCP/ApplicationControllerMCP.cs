@@ -15,6 +15,24 @@ namespace ApplicationController.MCP;
 [McpServerToolType]
 public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactSnapshotBuilder _snapshotBuilder, ElementRegistry _elementRegistry)
 {
+    [McpServerTool, Description("List all application windows")]
+    public string GetApplicationsNames()
+    {
+        var prefixes = StaticSettings.SettingValues.ApplicationNamePrefixes;
+        var applicationNames = _sessionManager.ListWindows()
+            .Where(window => prefixes.Any(prefix => window.title.StartsWith(prefix, StringComparison.InvariantCultureIgnoreCase)))
+            .Select(window => window.title);
+
+        return string.Join(Environment.NewLine, applicationNames);
+    }
+
+    [McpServerTool, Description("Set the application to control/view")]
+    public string SetApplicationName(string applicationName)
+    {
+        StaticSettings.SettingValues.ApplicationName = applicationName;
+        return GetSnapshot();
+    }
+
     [McpServerTool, Description("Get a Snapshot of the application")]
     public string GetSnapshot()
     {
