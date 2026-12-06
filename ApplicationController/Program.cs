@@ -1,5 +1,5 @@
-﻿using ApplicationController;
-using ApplicationController.FlaUI;
+﻿using ApplicationController.FlaUI;
+using ApplicationController.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

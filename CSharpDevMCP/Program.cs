@@ -1,6 +1,6 @@
-﻿using CSharpDevMCP;
-using CSharpDevMCP.MCP;
+﻿using CSharpDevMCP.MCP;
 using CSharpDevMCP.Services;
+using CSharpDevMCP.Settings;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;

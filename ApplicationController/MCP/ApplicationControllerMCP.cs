@@ -1,5 +1,6 @@
 ﻿using ApplicationController.FlaUI;
 using ApplicationController.Helper;
+using ApplicationController.Settings;
 using FlaUI.Core.Capturing;
 using FlaUI.Core.Input;
 using ModelContextProtocol.Protocol;
@@ -37,32 +38,20 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0)
-            {
-                GetSnapshot();
-            }
+            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
 
             var element = _elementRegistry.GetElement(elementRefId);
-            if (element == null) return $"Element with ref {elementRefId} not found. Run GetSnapshot to refresh element refs.";
+            if (element == null) return $"Element with ref {elementRefId} not found.";
 
             string? text = null;
             // Try Value pattern first (for text inputs)
-            if (element.Patterns.Value.IsSupported)
-            {
-                text = element.Patterns.Value.Pattern.Value.ValueOrDefault;
-            }
+            if (element.Patterns.Value.IsSupported) text = element.Patterns.Value.Pattern.Value.ValueOrDefault;
 
             // Fall back to Name property
-            if (string.IsNullOrEmpty(text))
-            {
-                text = element.Properties.Name.ValueOrDefault;
-            }
+            if (string.IsNullOrEmpty(text)) text = element.Properties.Name.ValueOrDefault;
 
             // Try Text pattern
-            if (string.IsNullOrEmpty(text) && element.Patterns.Text.IsSupported)
-            {
-                text = element.Patterns.Text.Pattern.DocumentRange.GetText(-1);
-            }
+            if (string.IsNullOrEmpty(text) && element.Patterns.Text.IsSupported) text = element.Patterns.Text.Pattern.DocumentRange.GetText(-1);
 
             return text ?? "";
         }
@@ -77,13 +66,10 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0)
-            {
-                GetSnapshot();
-            }
+            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
 
             var element = _elementRegistry.GetElement(elementRefId);
-            if (element == null) return $"Element with ref {elementRefId} not found. Run GetSnapshot to refresh element refs.";
+            if (element == null) return $"Element with ref {elementRefId} not found. ";
             element.Focus();
             Thread.Sleep(50); // Small delay to ensure focus
 
@@ -142,129 +128,98 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
     [McpServerTool, Description("Left-click an element or a window system menu item")]
     public string Click(string elementRefId)
     {
-        try
-        {
-            var doubleClick = false;
-            var leftClick = true;
-            return Click(leftClick, doubleClick, elementRefId);
-        }
-        catch (Exception ex)
-        {
-            return $"Exception: {ex.Message}";
-        }
+        var doubleClick = false;
+        var leftClick = true;
+        return Click(leftClick, doubleClick, elementRefId);
     }
 
     [McpServerTool, Description("Right-click an element or the window system menu icon")]
     public string RightClick(string elementRefId)
     {
-        try
-        {
-            var doubleClick = false;
-            var leftClick = false;
-            return Click(leftClick, doubleClick, elementRefId);
-        }
-        catch (Exception ex)
-        {
-            return $"Exception: {ex.Message}";
-        }
+        var doubleClick = false;
+        var leftClick = false;
+        return Click(leftClick, doubleClick, elementRefId);
     }
 
     [McpServerTool, Description("Double click on a element")]
     public string DoubleClick(string elementRefId)
     {
+        var doubleClick = true;
+        var leftClick = true;
+        return Click(leftClick, doubleClick, elementRefId);
+    }
+
+    private string Click(bool leftClick, bool doubleClick, string elementRefId)
+    {
         try
         {
-            var doubleClick = true;
-            var leftClick = true;
-            return Click(leftClick, doubleClick, elementRefId);
+            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+
+            if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
+            {
+                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+                var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
+                _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
+                return result;
+            }
+
+            if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
+            {
+                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+                return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
+            }
+
+            var element = _elementRegistry.GetElement(elementRefId);
+            if (element == null) return $"Element with ref {elementRefId} not found. element count:{_elementRegistry.GetElementCount()}";
+            var elementName = element.Properties.Name.ValueOrDefault ?? elementRefId;
+
+            // Try Invoke pattern first (most reliable for buttons)
+            if (leftClick && !doubleClick && element.Patterns.Invoke.IsSupported)
+            {
+                element.Patterns.Invoke.Pattern.Invoke();
+                return $"Invoked {elementName}";
+            }
+
+            // Try Toggle pattern for checkboxes
+            if (leftClick && !doubleClick && element.Patterns.Toggle.IsSupported)
+            {
+                element.Patterns.Toggle.Pattern.Toggle();
+                var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
+                return $"Toggled {elementName} to {newState}";
+            }
+
+            // Try SelectionItem pattern for list items
+            if (leftClick && !doubleClick && element.Patterns.SelectionItem.IsSupported)
+            {
+                element.Patterns.SelectionItem.Pattern.Select();
+                return $"Selected {elementName}";
+            }
+
+            // Fall back to mouse click
+            var clickPoint = element.GetClickablePoint();
+
+            var mouseButton = leftClick switch
+            {
+                false => MouseButton.Right,
+                //"middle" => MouseButton.Middle,
+                _ => MouseButton.Left
+            };
+
+            if (doubleClick)
+            {
+                Mouse.DoubleClick(clickPoint, mouseButton);
+                return $"Double-clicked {elementName}";
+            }
+            else
+            {
+                Mouse.Click(clickPoint, mouseButton);
+                return $"Clicked {elementName}";
+            }
         }
         catch (Exception ex)
         {
             return $"Exception: {ex.Message}";
         }
-    }
 
-    private string Click(bool leftClick, bool doubleClick, string elementRefId)
-    {
-        if (_elementRegistry.GetElementCount() == 0)
-        {
-            GetSnapshot();
-        }
-
-        if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
-        {
-            if (leftClick || doubleClick)
-            {
-                return "The window system menu icon only supports right-click.";
-            }
-
-            var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
-            var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
-            _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
-            return result;
-        }
-
-        if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
-        {
-            if (!leftClick || doubleClick)
-            {
-                return "System menu items only support left-click.";
-            }
-
-            if (!isEnabled)
-            {
-                return "The system menu item is disabled.";
-            }
-
-            var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
-            return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
-        }
-
-        var element = _elementRegistry.GetElement(elementRefId);
-        if (element == null) return $"Element with ref {elementRefId} not found. element count:{_elementRegistry.GetElementCount()} Run GetSnapshot to refresh element refs.";
-        var elementName = element.Properties.Name.ValueOrDefault ?? elementRefId;
-
-        // Try Invoke pattern first (most reliable for buttons)
-        if (leftClick && !doubleClick && element.Patterns.Invoke.IsSupported)
-        {
-            element.Patterns.Invoke.Pattern.Invoke();
-            return $"Invoked {elementName}";
-        }
-
-        // Try Toggle pattern for checkboxes
-        if (leftClick && !doubleClick && element.Patterns.Toggle.IsSupported)
-        {
-            element.Patterns.Toggle.Pattern.Toggle();
-            var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
-            return $"Toggled {elementName} to {newState}";
-        }
-
-        // Try SelectionItem pattern for list items
-        if (leftClick && !doubleClick && element.Patterns.SelectionItem.IsSupported)
-        {
-            element.Patterns.SelectionItem.Pattern.Select();
-            return $"Selected {elementName}";
-        }
-
-        // Fall back to mouse click
-        var clickPoint = element.GetClickablePoint();
-
-        var mouseButton = leftClick switch
-        {
-            false => MouseButton.Right,
-            //"middle" => MouseButton.Middle,
-            _ => MouseButton.Left
-        };
-
-        if (doubleClick)
-        {
-            Mouse.DoubleClick(clickPoint, mouseButton);
-            return $"Double-clicked {elementName}";
-        }
-        else
-        {
-            Mouse.Click(clickPoint, mouseButton);
-            return $"Clicked {elementName}";
-        }
     }
 }

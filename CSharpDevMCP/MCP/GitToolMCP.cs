@@ -1,4 +1,5 @@
 ﻿using CSharpDevMCP.Services;
+using CSharpDevMCP.Settings;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
 using System.Text;
