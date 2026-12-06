@@ -1,5 +1,8 @@
 ﻿using ApplicationController.FlaUI;
+using ApplicationController.Helper;
+using FlaUI.Core.Capturing;
 using FlaUI.Core.Input;
+using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
 
@@ -97,48 +100,46 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
             return $"Exception: {ex.Message}";
         }
     }
-    /*
+
     //Element ref to capture. If omitted, captures the whole window.
-    [McpServerTool, Description("Take a screenshot of a window or specific element. Returns the image as base64-encoded PNG.")]
-    public string GetScreenshot()
+    [McpServerTool, Description("Take a screenshot of a window or specific element. ")]
+    public CallToolResult GetScreenshot()
     {
         try
         {
             var windows = _sessionManager.ListWindows();
-            var app = windows.SingleOrDefault(o => o.title == StaticSettings.SettingValues.ApplicationName);
+            var app = windows.SingleOrDefault(o => o.title.StartsWith(StaticSettings.SettingValues.ApplicationName, StringComparison.InvariantCultureIgnoreCase));
             var window = _sessionManager.GetWindow(app.handle);
-            if (window == null) return $"Could not find window.";
+            if (window == null)
+            {
+                return new CallToolResult
+                {
+                    Content = [new TextContentBlock { Text = "Could not find window." }],
+                    IsError = true
+                };
+            }
 
-            CaptureImage capture;
-            capture = Capture.Element(window);
-
-            // TODO:
-            //if (!string.IsNullOrEmpty(elementRefId))
-            //{
-            //    var element = _elementRegistry.GetElement(refId);
-            //    if (element == null)
-            //    {
-            //        return Task.FromResult(ErrorResult($"Element not found: {refId}"));
-            //    }
-            //    capture = Capture.Element(element);
-            //}
+            using var capture = Capture.Element(window);
 
             using var stream = new MemoryStream();
             capture.Bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-            var imageData = stream.ToArray();
-
-            //TODO: return Task.FromResult(ImageResult(imageData, "image/png"));
-            return "TODO:";
-
+            return new CallToolResult
+            {
+                Content = [ImageContentBlock.FromBytes(stream.ToArray(), "image/png")]
+            };
         }
         catch (Exception ex)
         {
-            return $"Exception: {ex.Message}";
+            return new CallToolResult
+            {
+                Content = [new TextContentBlock { Text = $"Exception: {ex.Message}" }],
+                IsError = true
+            };
         }
     }
-    */
 
-    [McpServerTool, Description("click on a element")]
+
+    [McpServerTool, Description("Left-click an element or a window system menu item")]
     public string Click(string elementRefId)
     {
         try
@@ -153,7 +154,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
         }
     }
 
-    [McpServerTool, Description("Right click on a element")]
+    [McpServerTool, Description("Right-click an element or the window system menu icon")]
     public string RightClick(string elementRefId)
     {
         try
@@ -188,6 +189,35 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, SnapshotBu
         if (_elementRegistry.GetElementCount() == 0)
         {
             GetSnapshot();
+        }
+
+        if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
+        {
+            if (leftClick || doubleClick)
+            {
+                return "The window system menu icon only supports right-click.";
+            }
+
+            var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+            var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
+            _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
+            return result;
+        }
+
+        if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
+        {
+            if (!leftClick || doubleClick)
+            {
+                return "System menu items only support left-click.";
+            }
+
+            if (!isEnabled)
+            {
+                return "The system menu item is disabled.";
+            }
+
+            var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+            return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
         }
 
         var element = _elementRegistry.GetElement(elementRefId);

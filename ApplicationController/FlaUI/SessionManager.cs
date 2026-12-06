@@ -13,6 +13,7 @@ public class SessionManager : IDisposable
     private readonly UIA3Automation _automation;
     private readonly Dictionary<string, Application> _applications = [];
     private readonly Dictionary<string, Window> _windows = [];
+    private readonly Dictionary<IntPtr, string> _windowHandlesByNativeHandle = [];
     private int _windowCounter = 0;
 
     public SessionManager()
@@ -22,8 +23,20 @@ public class SessionManager : IDisposable
 
     public string RegisterWindow(Window window)
     {
+        var nativeHandle = GetNativeWindowHandle(window);
+        if (nativeHandle != IntPtr.Zero && _windowHandlesByNativeHandle.TryGetValue(nativeHandle, out var existingHandle))
+        {
+            _windows[existingHandle] = window;
+            return existingHandle;
+        }
+
         var handle = $"w{++_windowCounter}";
         _windows[handle] = window;
+        if (nativeHandle != IntPtr.Zero)
+        {
+            _windowHandlesByNativeHandle[nativeHandle] = handle;
+        }
+
         return handle;
     }
 
@@ -35,13 +48,27 @@ public class SessionManager : IDisposable
     public List<(string handle, string title, string? processName)> ListWindows()
     {
         var desktop = _automation.GetDesktop();
-        var windows = desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window));
+        var elements = desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window));
+        var windows = elements
+            .Select(element => element.AsWindow())
+            .Where(window => window != null && !string.IsNullOrEmpty(window.Title))
+            .ToList();
+
+        var activeNativeHandles = windows
+            .Select(window => GetNativeWindowHandle(window!))
+            .Where(nativeHandle => nativeHandle != IntPtr.Zero)
+            .ToHashSet();
+
+        foreach (var staleHandle in _windowHandlesByNativeHandle.Keys.Where(handle => !activeNativeHandles.Contains(handle)).ToList())
+        {
+            _windows.Remove(_windowHandlesByNativeHandle[staleHandle]);
+            _windowHandlesByNativeHandle.Remove(staleHandle);
+        }
 
         var result = new List<(string, string, string?)>();
-        foreach (var w in windows)
+        foreach (var window in windows)
         {
-            var window = w.AsWindow();
-            if (window != null && !string.IsNullOrEmpty(window.Title))
+            if (window != null)
             {
                 var handle = RegisterWindow(window);
                 string? processName = null;
@@ -70,6 +97,11 @@ public class SessionManager : IDisposable
         var window = GetWindow(handle) ?? throw new Exception($"Window not found: {handle}");
         window.Close();
         _windows.Remove(handle);
+        var nativeHandle = GetNativeWindowHandle(window);
+        if (nativeHandle != IntPtr.Zero)
+        {
+            _windowHandlesByNativeHandle.Remove(nativeHandle);
+        }
     }
 
     public void Dispose()
@@ -80,6 +112,13 @@ public class SessionManager : IDisposable
         }
         _applications.Clear();
         _windows.Clear();
+        _windowHandlesByNativeHandle.Clear();
         _automation.Dispose();
     }
+
+    private static IntPtr GetNativeWindowHandle(Window window)
+    {
+        return new IntPtr(window.Properties.NativeWindowHandle.ValueOrDefault);
+    }
+
 }

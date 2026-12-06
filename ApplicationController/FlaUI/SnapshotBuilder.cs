@@ -17,6 +17,20 @@ public class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxDepth = 1
         _elementRegistry.ClearWindow(windowHandle);
 
         var sb = new StringBuilder();
+        var systemMenuRefId = _elementRegistry.RegisterSystemMenuIcon(windowHandle);
+        sb.AppendLine($"- button \"Window system menu icon\" [ref={systemMenuRefId}] [right-click]");
+        var systemMenuItems = _elementRegistry.GetCachedSystemMenuItems(windowHandle);
+        if (systemMenuItems.Count > 0)
+        {
+            sb.AppendLine("- menu \"Window system menu\"");
+            for (var position = 0; position < systemMenuItems.Count; position++)
+            {
+                var item = systemMenuItems[position];
+                var refId = _elementRegistry.RegisterSystemMenuCommand(windowHandle, position, item.Command, item.IsEnabled);
+                var disabled = item.IsEnabled ? string.Empty : " [disabled]";
+                sb.AppendLine($"  - menuitem \"{EscapeName(item.Name)}\" [ref={refId}]{disabled}");
+            }
+        }
         BuildElementSnapshot(sb, windowHandle, root, 0);
         return sb.ToString();
     }
