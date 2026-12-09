@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "ApplicationController": {
+      "commandName": "Project",
+      "commandLineArgs": "http"
+    }
+  }
+}

@@ -1,11 +1,11 @@
 ﻿using ApplicationController.FlaUI;
 using ApplicationController.MCP;
 using ApplicationController.Settings;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using ModelContextProtocol.Protocol;
 using System.Diagnostics;
 
 
@@ -23,20 +23,31 @@ if (settings == null)
 }
 StaticSettings.SettingValues = settings;
 
-var builder = Host.CreateApplicationBuilder(args);
+var useHttpTransport = args.Any(arg => string.Equals(arg, "http", StringComparison.OrdinalIgnoreCase));
+var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddConsole(consoleLogOptions =>
 {
     // Configure all logs to go to stderr
     consoleLogOptions.LogToStandardErrorThreshold = LogLevel.Error;
 });
-builder.Services
+var mcpServerBuilder = builder.Services
     .AddMcpServer(options =>
     {
-        options.ServerInfo = new Implementation { Name = "TimeServer", Version = "1.0.0" };
-        //options.ListenAnyIP(5001, listenOptions => // Listen on port 5001 for HTTPS
-    })
-    .WithStdioServerTransport()
-    .WithToolsFromAssembly();
+        options.ServerInstructions = settings.ServerInstructions;
+    });
+
+if (useHttpTransport)
+{
+    Console.Write($"Listening on port 5001");
+    builder.WebHost.ConfigureKestrel(options => options.ListenAnyIP(5001));
+    mcpServerBuilder.WithHttpTransport();
+}
+else
+{
+    mcpServerBuilder.WithStdioServerTransport();
+}
+
+mcpServerBuilder.WithToolsFromAssembly();
 
 builder.Services.AddSingleton<ElementRegistry, ElementRegistry>();
 builder.Services.AddSingleton<SessionManager, SessionManager>();
@@ -56,6 +67,11 @@ if (Debugger.IsAttached)
     var appNames = test.GetApplicationsNames();
     var windows = session.ListWindows();
     var (handle, title, processName) = windows.SingleOrDefault(o => o.title == StaticSettings.SettingValues.ApplicationName);
+    if (handle == null)
+    {
+        Console.WriteLine($"Could not find application window with title {StaticSettings.SettingValues.ApplicationName}");
+        return;
+    }
     var window = session.GetWindow(handle);
     if (window == null)
     {
@@ -64,9 +80,13 @@ if (Debugger.IsAttached)
     }
     var snapshotText = snapshot.BuildSnapshot(handle, window);
 }
-else
+
+if (useHttpTransport)
 {
-    await server.RunAsync();
+    server.MapMcp();
 }
+
+await server.RunAsync();
+
 
 
