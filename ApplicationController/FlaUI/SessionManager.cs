@@ -2,6 +2,7 @@ using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
+using System.Runtime.InteropServices;
 
 namespace ApplicationController.FlaUI;
 
@@ -43,6 +44,46 @@ public class SessionManager : IDisposable
     public Window? GetWindow(string handle)
     {
         return _windows.TryGetValue(handle, out var window) ? window : null;
+    }
+
+    public (string handle, string title, Window window)? GetTopmostModalChildWindow(string parentHandle)
+    {
+        var parent = GetWindow(parentHandle);
+        if (parent == null) return null;
+
+        var parentNativeHandle = GetNativeWindowHandle(parent);
+        if (parentNativeHandle == IntPtr.Zero) return null;
+
+        (string handle, string title, Window window)? topmostModal = null;
+        var greatestOwnerDepth = 0;
+        foreach (var (handle, title, _) in ListWindows())
+        {
+            var candidate = GetWindow(handle);
+            if (candidate == null || handle == parentHandle) continue;
+
+            var nativeHandle = GetNativeWindowHandle(candidate);
+            var owner = GetWindow(nativeHandle, 4);
+            if (owner == IntPtr.Zero || IsWindowEnabled(owner)) continue;
+
+            var ownerDepth = 0;
+            while (owner != IntPtr.Zero && ownerDepth < 32)
+            {
+                ownerDepth++;
+                if (owner == parentNativeHandle)
+                {
+                    if (ownerDepth >= greatestOwnerDepth)
+                    {
+                        greatestOwnerDepth = ownerDepth;
+                        topmostModal = (handle, title, candidate);
+                    }
+                    break;
+                }
+
+                owner = GetWindow(owner, 4);
+            }
+        }
+
+        return topmostModal;
     }
 
     public List<(string handle, string title, string? processName)> ListWindows()
@@ -92,6 +133,15 @@ public class SessionManager : IDisposable
         window.Focus();
     }
 
+    public bool IsWindowActive(string handle)
+    {
+        var window = GetWindow(handle);
+        if (window == null) return false;
+
+        var nativeHandle = GetNativeWindowHandle(window);
+        return nativeHandle != IntPtr.Zero && nativeHandle == GetForegroundWindow();
+    }
+
     public void CloseWindow(string handle)
     {
         var window = GetWindow(handle) ?? throw new Exception($"Window not found: {handle}");
@@ -120,5 +170,15 @@ public class SessionManager : IDisposable
     {
         return new IntPtr(window.Properties.NativeWindowHandle.ValueOrDefault);
     }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindow")]
+    private static extern IntPtr GetWindow(IntPtr windowHandle, uint command);
+
+    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll", EntryPoint = "IsWindowEnabled")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr windowHandle);
 
 }

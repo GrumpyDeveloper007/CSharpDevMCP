@@ -5,18 +5,20 @@ namespace ApplicationController.FlaUI;
 
 /// <summary>
 /// Maps element refs (like "w1e5") to AutomationElements
-/// Refs are scoped to windows and regenerated on each snapshot
+/// Refs are scoped to windows and remain unique across snapshots
 /// </summary>
 public class ElementRegistry
 {
     private readonly Dictionary<string, AutomationElement> _elements = [];
+    private readonly Dictionary<string, string> _elementWindows = [];
+    private readonly Dictionary<AutomationElement, string> _elementRefs = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<string, int> _windowCounters = [];
     private readonly Dictionary<string, string> _systemMenuWindows = [];
     private readonly Dictionary<string, (string WindowHandle, uint Command, bool IsEnabled)> _systemMenuCommands = [];
     private readonly Dictionary<string, List<SystemMenuItem>> _cachedSystemMenuItems = [];
 
     /// <summary>
-    /// Clear all elements for a window (called before new snapshot)
+    /// Clear all elements for a window before a full snapshot.
     /// </summary>
     public void ClearWindow(string windowHandle)
     {
@@ -24,7 +26,9 @@ public class ElementRegistry
         var keysToRemove = _elements.Keys.Where(k => k.StartsWith(prefix)).ToList();
         foreach (var key in keysToRemove)
         {
+            _elementRefs.Remove(_elements[key]);
             _elements.Remove(key);
+            _elementWindows.Remove(key);
         }
         var systemMenuPrefix = $"{windowHandle}systemMenu";
         _systemMenuWindows.Remove(systemMenuPrefix);
@@ -32,7 +36,6 @@ public class ElementRegistry
         {
             _systemMenuCommands.Remove(key);
         }
-        _windowCounters[windowHandle] = 0;
     }
 
     public string RegisterSystemMenuIcon(string windowHandle)
@@ -92,7 +95,21 @@ public class ElementRegistry
 
         var refId = $"{windowHandle}e{++_windowCounters[windowHandle]}";
         _elements[refId] = element;
+        _elementWindows[refId] = windowHandle;
+        _elementRefs[element] = refId;
         return refId;
+    }
+
+    public string RegisterOrGet(string windowHandle, AutomationElement element)
+    {
+        if (_elementRefs.TryGetValue(element, out var refId)
+            && _elementWindows.TryGetValue(refId, out var registeredWindowHandle)
+            && registeredWindowHandle == windowHandle)
+        {
+            return refId;
+        }
+
+        return Register(windowHandle, element);
     }
 
     /// <summary>
@@ -101,6 +118,16 @@ public class ElementRegistry
     public AutomationElement? GetElement(string refId)
     {
         return _elements.TryGetValue(refId, out var element) ? element : null;
+    }
+
+    public bool TryGetElement(string refId, out AutomationElement? element)
+    {
+        return _elements.TryGetValue(refId, out element);
+    }
+
+    public bool TryGetElementWindowHandle(string refId, out string windowHandle)
+    {
+        return _elementWindows.TryGetValue(refId, out windowHandle!);
     }
 
 
