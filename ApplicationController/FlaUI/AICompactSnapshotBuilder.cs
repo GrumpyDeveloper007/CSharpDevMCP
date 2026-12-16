@@ -1,4 +1,5 @@
 using FlaUI.Core.AutomationElements;
+using ApplicationController.FlaUI.Helper;
 using System.Text;
 
 namespace ApplicationController.FlaUI;
@@ -16,35 +17,35 @@ public class AICompactSnapshotBuilder(ElementRegistry elementRegistry, int maxDe
     protected override string BuildSystemMenuItemLine(string name, string refId, bool isEnabled)
     {
         var disabled = isEnabled ? string.Empty : " !";
-        return $"  - menuitem \"{EscapeName(name)}\" [ref={refId}]{disabled}";
+        return $"  - menuitem \"{SnapshotHelper.EscapeName(name)}\" [ref={refId}]{disabled}";
     }
 
     protected override string BuildElementLine(AutomationElement element, string refId, string? name, string role)
     {
-        var text = GetText(element);
+        var text = SnapshotHelper.GetText(element);
         var displayName = string.IsNullOrEmpty(name) ? text : name;
         var parts = new List<string> { role };
 
         if (!string.IsNullOrWhiteSpace(displayName))
         {
-            parts.Add($"\"{EscapeName(displayName)}\"");
+            parts.Add($"\"{SnapshotHelper.EscapeName(displayName)}\"");
         }
 
         if (!string.IsNullOrWhiteSpace(name)
             && !string.IsNullOrWhiteSpace(text)
             && !string.Equals(name, text, StringComparison.Ordinal))
         {
-            parts.Add($"value=\"{EscapeName(text)}\"");
+            parts.Add($"value=\"{SnapshotHelper.EscapeName(text)}\"");
         }
 
-        var automationId = GetAutomationId(element);
-        if (ShouldSurfaceAutomationId(element) && !string.IsNullOrWhiteSpace(automationId))
+        var automationId = SnapshotHelper.GetAutomationId(element);
+        if (SnapshotHelper.ShouldSurfaceAutomationId(element) && !string.IsNullOrWhiteSpace(automationId))
         {
-            parts.Add($"[automationId={EscapeName(automationId)}]");
+            parts.Add($"[automationId={SnapshotHelper.EscapeName(automationId)}]");
         }
 
         parts.Add($"[ref={refId}]");
-        parts.AddRange(GetStateIndicators(element).Select(state => state switch
+        parts.AddRange(SnapshotHelper.GetStateIndicators(element).Select(state => state switch
         {
             "disabled" => "!",
             "offscreen" => "~",
@@ -57,15 +58,15 @@ public class AICompactSnapshotBuilder(ElementRegistry elementRegistry, int maxDe
 
     protected override string BuildCompactRowLine(AutomationElement element, string refId, string? name, string role)
     {
-        var values = GetCompactRowValues(element);
+        var values = SnapshotHelper.GetCompactRowValues(element);
         var parts = new List<string> { role };
         if (values.Count == 0 && !string.IsNullOrWhiteSpace(name))
         {
-            parts.Add($"\"{EscapeName(name)}\"");
+            parts.Add($"\"{SnapshotHelper.EscapeName(name)}\"");
         }
 
         parts.Add($"[ref={refId}]");
-        parts.AddRange(GetStateIndicators(element).Select(state => state switch
+        parts.AddRange(SnapshotHelper.GetStateIndicators(element).Select(state => state switch
         {
             "disabled" => "!",
             "offscreen" => "~",
@@ -76,6 +77,6 @@ public class AICompactSnapshotBuilder(ElementRegistry elementRegistry, int maxDe
         var line = string.Join(" ", parts);
         return values.Count == 0
             ? line
-            : $"{line} | {string.Join(" | ", values.Select(value => $"\"{EscapeName(value)}\""))}";
+            : $"{line} | {string.Join(" | ", values.Select(value => $"\"{SnapshotHelper.EscapeName(value)}\""))}";
     }
 }

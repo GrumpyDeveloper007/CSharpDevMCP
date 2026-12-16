@@ -9,6 +9,7 @@ using FlaUI.Core.WindowsAPI;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using System.ComponentModel;
+using ApplicationController.Model;
 
 namespace ApplicationController.MCP;
 
@@ -68,6 +69,12 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                 handle = modalWindow.handle;
                 window = modalWindow.window;
             }
+            else if (activeWindowOnly && _sessionManager.GetTopmostPopupWindow(handle) is { } popupWindow)
+            {
+                note = $"Showing active popup window; parent window is \"{title}\" (pass activeWindowOnly: false to snapshot the parent).{Environment.NewLine}";
+                handle = popupWindow.handle;
+                window = popupWindow.window;
+            }
 
             var snapshotText = _snapshotBuilder.BuildSnapshot(
                 handle,
@@ -98,7 +105,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found.";
 
-            var text = GetElementText(element);
+            var text = ApplicationControllerHelper.GetElementText(element);
             if (includeDescendants || string.IsNullOrWhiteSpace(text))
             {
                 var descendantText = element.FindAllDescendants()
@@ -107,7 +114,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                         var controlType = descendant.Properties.ControlType.ValueOrDefault;
                         return controlType == ControlType.Text || controlType == ControlType.Document;
                     })
-                    .Select(GetElementText)
+                    .Select(ApplicationControllerHelper.GetElementText)
                     .Where(value => !string.IsNullOrWhiteSpace(value))
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
@@ -144,7 +151,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             }
             else
             {
-                FocusSafely(element);
+                ApplicationControllerHelper.FocusSafely(element);
                 if (clear)
                 {
                     Keyboard.TypeSimultaneously(VirtualKeyShort.CONTROL, VirtualKeyShort.KEY_A);
@@ -155,7 +162,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                 if (pressEnter) Keyboard.Press(VirtualKeyShort.RETURN);
             }
 
-            var currentValue = GetCurrentValue(element);
+            var currentValue = ApplicationControllerHelper.GetCurrentValue(element);
             return $"Current value: {currentValue}";
 
         }
@@ -227,82 +234,6 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         return Click(leftClick, doubleClick, elementRefId, false);
     }
 
-    private string Click(bool leftClick, bool doubleClick, string elementRefId, bool useMouse)
-    {
-        try
-        {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
-
-            if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
-            {
-                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
-                var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
-                _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
-                return result;
-            }
-
-            if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
-            {
-                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
-                return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
-            }
-
-            var element = _elementRegistry.GetElement(elementRefId);
-            if (element == null) return $"Element with ref {elementRefId} not found. element count:{_elementRegistry.GetElementCount()}";
-            var elementName = element.Properties.Name.ValueOrDefault ?? elementRefId;
-
-            // Try Invoke pattern first (most reliable for buttons)
-            if (!useMouse && leftClick && !doubleClick && element.Patterns.Invoke.IsSupported)
-            {
-                element.Patterns.Invoke.Pattern.Invoke();
-                return $"Invoked {elementName}";
-            }
-
-            // Try Toggle pattern for checkboxes
-            if (!useMouse && leftClick && !doubleClick && element.Patterns.Toggle.IsSupported)
-            {
-                element.Patterns.Toggle.Pattern.Toggle();
-                var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
-                return $"Toggled {elementName} to {newState}";
-            }
-
-            // Try SelectionItem pattern for list items
-            if (!useMouse && leftClick && !doubleClick && element.Patterns.SelectionItem.IsSupported)
-            {
-                element.Patterns.SelectionItem.Pattern.Select();
-                return $"Selected {elementName}";
-            }
-
-            // Fall back to mouse click
-            if (element.Properties.IsOffscreen.ValueOrDefault && element.Patterns.ScrollItem.IsSupported)
-                element.Patterns.ScrollItem.Pattern.ScrollIntoView();
-
-            var clickPoint = element.GetClickablePoint();
-
-            var mouseButton = leftClick switch
-            {
-                false => MouseButton.Right,
-                //"middle" => MouseButton.Middle,
-                _ => MouseButton.Left
-            };
-
-            if (doubleClick)
-            {
-                Mouse.DoubleClick(clickPoint, mouseButton);
-                return $"Double-clicked {elementName}";
-            }
-            else
-            {
-                Mouse.Click(clickPoint, mouseButton);
-                return $"Clicked {elementName}";
-            }
-        }
-        catch (Exception ex)
-        {
-            return $"Exception: {ex.Message}";
-        }
-
-    }
 
     [McpServerTool, Description("Get an element's UI Automation properties, supported patterns, and states.")]
     public string GetElementDetails(string elementRefId)
@@ -320,8 +251,8 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             var className = element.Properties.ClassName.ValueOrDefault ?? string.Empty;
             var controlType = element.Properties.ControlType.ValueOrDefault.ToString();
             var boundingRectangle = element.Properties.BoundingRectangle.ValueOrDefault.ToString();
-            var patterns = GetSupportedPatternNames(element);
-            var states = GetElementStates(element);
+            var patterns = ApplicationControllerHelper.GetSupportedPatternNames(element);
+            var states = ApplicationControllerHelper.GetElementStates(element);
 
             return $"Name: {name}{Environment.NewLine}" +
                 $"AutomationId: {automationId}{Environment.NewLine}" +
@@ -413,7 +344,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (!TryParseKeys(keys, out var virtualKeys))
+            if (!ApplicationControllerHelper.TryParseKeys(keys, out var virtualKeys))
                 return $"Unknown key or key combination: {keys}";
 
             if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
@@ -421,8 +352,8 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             if (!string.IsNullOrWhiteSpace(elementRefId) && element == null)
                 return $"Element with ref {elementRefId} not found.";
 
-            ValidateSnapshotScope(snapshotScope);
-            if (element != null) FocusSafely(element);
+            ApplicationControllerHelper.ValidateSnapshotScope(snapshotScope);
+            if (element != null) ApplicationControllerHelper.FocusSafely(element);
             if (virtualKeys.Length == 1)
                 Keyboard.Press(virtualKeys[0]);
             else
@@ -447,7 +378,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             if (!string.IsNullOrWhiteSpace(elementRefId) && element == null)
                 return $"Element with ref {elementRefId} not found.";
 
-            if (element != null) FocusSafely(element);
+            if (element != null) ApplicationControllerHelper.FocusSafely(element);
             Keyboard.Type(text);
             return $"Typed text into {(element == null ? "focused element" : elementRefId)}.";
         }
@@ -457,7 +388,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
     }
 
-    [McpServerTool, Description("Find UI elements by case-insensitive substring or regex in Name, AutomationId, HelpText, or Value. Returns matching elements and their parent path with refs.")]
+    [McpServerTool, Description("Find UI elements by case-insensitive substring or regex in Name, AutomationId, HelpText, or Value. Returns matching elements in a merged parent tree with refs.")]
     public string FindElements(
     string? query,
     string? role,
@@ -489,9 +420,75 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                     handle = modalWindow.handle;
                     window = modalWindow.window;
                 }
+                else if (_sessionManager.GetTopmostPopupWindow(handle) is { } popupWindow)
+                {
+                    handle = popupWindow.handle;
+                    window = popupWindow.window;
+                }
             }
 
             return _snapshotBuilder.FindElements(handle, window, query, role, rootRefId, includeOffscreen, maxResults);
+        }
+        catch (Exception ex)
+        {
+            return $"Exception: {ex.Message}";
+        }
+    }
+
+    [McpServerTool, Description("Select a combo box item by its displayed text and return the selected value.")]
+    public string SelectComboBoxItem(string comboBoxRefId, string itemText)
+    {
+        try
+        {
+            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+
+            var comboBox = _elementRegistry.GetElement(comboBoxRefId);
+            if (comboBox == null) return $"Element with ref {comboBoxRefId} not found.";
+
+            if (comboBox.Patterns.ExpandCollapse.IsSupported)
+                comboBox.Patterns.ExpandCollapse.Pattern.Expand();
+            else
+                Mouse.Click(comboBox.GetClickablePoint());
+
+            AutomationElement? item = null;
+            var windows = _elementRegistry.TryGetElementWindowHandle(comboBoxRefId, out var windowHandle)
+                ? _sessionManager.GetWindowsForProcess(windowHandle)
+                : [];
+            var popupWindow = _sessionManager.GetTopmostPopupWindow(windowHandle);
+            if (popupWindow is { } popup)
+            {
+                item = ApplicationControllerHelper.FindListItem(popup.window, itemText);
+            }
+
+            if (item == null && _sessionManager.GetWindow(windowHandle) is { } window)
+            {
+                item = ApplicationControllerHelper.FindListItem(window, itemText);
+            }
+
+            item ??= ApplicationControllerHelper.FindListItem(comboBox, itemText);
+            if (item == null)
+            {
+                foreach (var (_, _, candidateWindow) in windows)
+                {
+                    item = ApplicationControllerHelper.FindListItem(candidateWindow, itemText);
+                    if (item != null) break;
+                }
+            }
+
+            if (item == null) return $"Combo box item '{itemText}' not found.";
+
+            if (item.Properties.IsOffscreen.ValueOrDefault && item.Patterns.ScrollItem.IsSupported)
+                item.Patterns.ScrollItem.Pattern.ScrollIntoView();
+
+            if (item.Patterns.SelectionItem.IsSupported)
+                item.Patterns.SelectionItem.Pattern.Select();
+            else
+                Mouse.Click(item.GetClickablePoint());
+
+            var selectedValue = ApplicationControllerHelper.GetCurrentValue(comboBox);
+            return string.IsNullOrWhiteSpace(selectedValue)
+                ? item.Properties.Name.ValueOrDefault ?? itemText
+                : selectedValue;
         }
         catch (Exception ex)
         {
@@ -515,211 +512,92 @@ public string FocusWindow(string handle)
     }
 }*/
 
-
-
     private string IncludeActionSnapshot(string actionResult, string snapshotScope)
     {
-        ValidateSnapshotScope(snapshotScope);
+        ApplicationControllerHelper.ValidateSnapshotScope(snapshotScope);
         if (snapshotScope.Equals("none", StringComparison.OrdinalIgnoreCase)) return actionResult;
 
         return $"{actionResult}{Environment.NewLine}{GetSnapshot()}";
     }
 
-    private static void ValidateSnapshotScope(string snapshotScope)
-    {
-        if (!snapshotScope.Equals("none", StringComparison.OrdinalIgnoreCase)
-            && !snapshotScope.Equals("activeWindow", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("snapshotScope must be 'none' or 'activeWindow'.", nameof(snapshotScope));
-    }
-
-    private static string? GetElementText(AutomationElement element)
-    {
-        string? text = null;
-        if (element.Patterns.Value.IsSupported) text = element.Patterns.Value.Pattern.Value.ValueOrDefault;
-        if (string.IsNullOrWhiteSpace(text) && element.Patterns.Text.IsSupported)
-            text = element.Patterns.Text.Pattern.DocumentRange.GetText(-1);
-        if (string.IsNullOrWhiteSpace(text)) text = element.Properties.Name.ValueOrDefault;
-        if (string.IsNullOrWhiteSpace(text)) text = element.Properties.HelpText.ValueOrDefault;
-        return text;
-    }
-
-    private static List<string> GetSupportedPatternNames(AutomationElement element)
-    {
-        var patterns = new List<string>();
-        foreach (var property in element.Patterns.GetType().GetProperties())
-        {
-            try
-            {
-                var pattern = property.GetValue(element.Patterns);
-                if (pattern?.GetType().GetProperty("IsSupported")?.GetValue(pattern) is true)
-                    patterns.Add(property.Name);
-            }
-            catch
-            {
-            }
-        }
-
-        return patterns.OrderBy(name => name, StringComparer.Ordinal).ToList();
-    }
-
-    private static List<string> GetElementStates(AutomationElement element)
-    {
-        var states = new List<string>();
-        if (!element.Properties.IsEnabled.ValueOrDefault) states.Add("disabled");
-        if (element.Properties.IsOffscreen.ValueOrDefault) states.Add("offscreen");
-
-        if (element.Patterns.Value.IsSupported && element.Patterns.Value.Pattern.IsReadOnly.ValueOrDefault)
-            states.Add("readonly");
-        if (element.Patterns.Toggle.IsSupported)
-        {
-            var toggleState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
-            if (toggleState == ToggleState.On) states.Add("checked");
-            else if (toggleState == ToggleState.Indeterminate) states.Add("indeterminate");
-        }
-        if (element.Patterns.SelectionItem.IsSupported && element.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault)
-            states.Add("selected");
-        if (element.Patterns.ExpandCollapse.IsSupported)
-        {
-            var expandState = element.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.ValueOrDefault;
-            if (expandState == ExpandCollapseState.Expanded) states.Add("expanded");
-            else if (expandState == ExpandCollapseState.Collapsed) states.Add("collapsed");
-        }
-
-        return states;
-    }
-
-
-    private enum ScrollDirection
-    {
-        Up,
-        Down,
-        Left,
-        Right
-    }
-
-    [McpServerTool, Description("Select a combo box item by its displayed text and return the selected value.")]
-    public string SelectComboBoxItem(string comboBoxRefId, string itemText)
+    private string Click(bool leftClick, bool doubleClick, string elementRefId, bool useMouse)
     {
         try
         {
             if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
 
-            var comboBox = _elementRegistry.GetElement(comboBoxRefId);
-            if (comboBox == null) return $"Element with ref {comboBoxRefId} not found.";
-
-            if (comboBox.Patterns.ExpandCollapse.IsSupported)
-                comboBox.Patterns.ExpandCollapse.Pattern.Expand();
-            else
-                Mouse.Click(comboBox.GetClickablePoint());
-
-            AutomationElement? item = null;
-            var windows = _sessionManager.ListWindows();
-            if (_elementRegistry.TryGetElementWindowHandle(comboBoxRefId, out var windowHandle)
-                && _sessionManager.GetWindow(windowHandle) is { } window)
+            if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
             {
-                item = FindListItem(window, itemText);
+                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+                var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
+                _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
+                return result;
             }
 
-            item ??= FindListItem(comboBox, itemText);
-            if (item == null)
+            if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
             {
-                foreach (var (handle, _, _) in windows)
-                {
-                    var candidateWindow = _sessionManager.GetWindow(handle);
-                    if (candidateWindow == null) continue;
-                    item = FindListItem(candidateWindow, itemText);
-                    if (item != null) break;
-                }
+                var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
+                return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
             }
 
-            if (item == null) return $"Combo box item '{itemText}' not found.";
+            var element = _elementRegistry.GetElement(elementRefId);
+            if (element == null) return $"Element with ref {elementRefId} not found. element count:{_elementRegistry.GetElementCount()}";
+            var elementName = element.Properties.Name.ValueOrDefault ?? elementRefId;
 
-            if (item.Properties.IsOffscreen.ValueOrDefault && item.Patterns.ScrollItem.IsSupported)
-                item.Patterns.ScrollItem.Pattern.ScrollIntoView();
+            // Try Invoke pattern first (most reliable for buttons)
+            if (!useMouse && leftClick && !doubleClick && element.Patterns.Invoke.IsSupported)
+            {
+                element.Patterns.Invoke.Pattern.Invoke();
+                return $"Invoked {elementName}";
+            }
 
-            if (item.Patterns.SelectionItem.IsSupported)
-                item.Patterns.SelectionItem.Pattern.Select();
+            // WPF ToggleButtons may expose Toggle without Invoke, but their commands run on click.
+            if (!useMouse && leftClick && !doubleClick
+                && element.Patterns.Toggle.IsSupported
+                && element.Properties.ControlType.ValueOrDefault != ControlType.Button)
+            {
+                element.Patterns.Toggle.Pattern.Toggle();
+                var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
+                return $"Toggled {elementName} to {newState}";
+            }
+
+            // Try SelectionItem pattern for list items
+            if (!useMouse && leftClick && !doubleClick && element.Patterns.SelectionItem.IsSupported)
+            {
+                element.Patterns.SelectionItem.Pattern.Select();
+                return $"Selected {elementName}";
+            }
+
+            // Fall back to mouse click
+            if (element.Properties.IsOffscreen.ValueOrDefault && element.Patterns.ScrollItem.IsSupported)
+                element.Patterns.ScrollItem.Pattern.ScrollIntoView();
+
+            var clickPoint = element.GetClickablePoint();
+
+            var mouseButton = leftClick switch
+            {
+                false => MouseButton.Right,
+                //"middle" => MouseButton.Middle,
+                _ => MouseButton.Left
+            };
+
+            if (doubleClick)
+            {
+                Mouse.DoubleClick(clickPoint, mouseButton);
+                return $"Double-clicked {elementName}";
+            }
             else
-                Mouse.Click(item.GetClickablePoint());
-
-            var selectedValue = GetCurrentValue(comboBox);
-            return string.IsNullOrWhiteSpace(selectedValue)
-                ? item.Properties.Name.ValueOrDefault ?? itemText
-                : selectedValue;
+            {
+                Mouse.Click(clickPoint, mouseButton);
+                return $"Clicked {elementName}";
+            }
         }
         catch (Exception ex)
         {
             return $"Exception: {ex.Message}";
         }
+
     }
 
-    private static AutomationElement? FindListItem(AutomationElement root, string itemText)
-    {
-        return root.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem))
-            .FirstOrDefault(candidate => string.Equals(
-                candidate.Properties.Name.ValueOrDefault?.Trim(),
-                itemText.Trim(),
-                StringComparison.OrdinalIgnoreCase));
-    }
-
-
-    private static void FocusSafely(AutomationElement element)
-    {
-        try
-        {
-            element.Focus();
-        }
-        catch
-        {
-            Mouse.Click(element.GetClickablePoint());
-        }
-    }
-
-    private static string GetCurrentValue(AutomationElement element)
-    {
-        if (element.Patterns.Value.IsSupported)
-        {
-            var value = element.Patterns.Value.Pattern.Value.ValueOrDefault;
-            if (value != null) return value;
-        }
-
-        return (element.Patterns.Text.IsSupported ? element.Patterns.Text.Pattern.DocumentRange.GetText(-1) : null)
-            ?? element.Properties.Name.ValueOrDefault
-            ?? string.Empty;
-    }
-
-    private static bool TryParseKeys(string keys, out VirtualKeyShort[] virtualKeys)
-    {
-        var parsedKeys = new List<VirtualKeyShort>();
-        foreach (var key in keys.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-        {
-            var normalizedKey = key.ToUpperInvariant() switch
-            {
-                "CTRL" => "CONTROL",
-                "ENTER" => "RETURN",
-                "ESCAPE" => "ESC",
-                "BACKSPACE" => "BACK",
-                "DEL" => "DELETE",
-                "ARROWUP" => "UP",
-                "ARROWDOWN" => "DOWN",
-                "ARROWLEFT" => "LEFT",
-                "ARROWRIGHT" => "RIGHT",
-                _ => key
-            };
-            if (normalizedKey.Length == 1 && char.IsLetterOrDigit(normalizedKey[0]))
-                normalizedKey = $"KEY_{normalizedKey}";
-
-            if (!Enum.TryParse<VirtualKeyShort>(normalizedKey, true, out var virtualKey))
-            {
-                virtualKeys = [];
-                return false;
-            }
-
-            parsedKeys.Add(virtualKey);
-        }
-
-        virtualKeys = parsedKeys.ToArray();
-        return virtualKeys.Length > 0;
-    }
 
 }

@@ -1,8 +1,8 @@
+using ApplicationController.FlaUI.Helper;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
 using FlaUI.UIA3;
-using System.Runtime.InteropServices;
 
 namespace ApplicationController.FlaUI;
 
@@ -24,7 +24,7 @@ public class SessionManager : IDisposable
 
     public string RegisterWindow(Window window)
     {
-        var nativeHandle = GetNativeWindowHandle(window);
+        var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(window);
         if (nativeHandle != IntPtr.Zero && _windowHandlesByNativeHandle.TryGetValue(nativeHandle, out var existingHandle))
         {
             _windows[existingHandle] = window;
@@ -51,19 +51,23 @@ public class SessionManager : IDisposable
         var parent = GetWindow(parentHandle);
         if (parent == null) return null;
 
-        var parentNativeHandle = GetNativeWindowHandle(parent);
+        var parentNativeHandle = WindowInteropHelper.GetNativeWindowHandle(parent);
         if (parentNativeHandle == IntPtr.Zero) return null;
 
         (string handle, string title, Window window)? topmostModal = null;
+        (string handle, string title, Window window)? foregroundModal = null;
+        var foregroundHandle = WindowInteropHelper.GetForegroundWindow();
         var greatestOwnerDepth = 0;
         foreach (var (handle, title, _) in ListWindows())
         {
             var candidate = GetWindow(handle);
             if (candidate == null || handle == parentHandle) continue;
 
-            var nativeHandle = GetNativeWindowHandle(candidate);
-            var owner = GetWindow(nativeHandle, 4);
-            if (owner == IntPtr.Zero || IsWindowEnabled(owner)) continue;
+            var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(candidate);
+            if (nativeHandle == IntPtr.Zero) continue;
+
+            var owner = WindowInteropHelper.GetWindow(nativeHandle, 4);
+            if (owner == IntPtr.Zero || WindowInteropHelper.IsWindowEnabled(owner)) continue;
 
             var ownerDepth = 0;
             while (owner != IntPtr.Zero && ownerDepth < 32)
@@ -71,6 +75,11 @@ public class SessionManager : IDisposable
                 ownerDepth++;
                 if (owner == parentNativeHandle)
                 {
+                    if (nativeHandle == foregroundHandle)
+                    {
+                        foregroundModal = (handle, title, candidate);
+                    }
+
                     if (ownerDepth >= greatestOwnerDepth)
                     {
                         greatestOwnerDepth = ownerDepth;
@@ -79,24 +88,68 @@ public class SessionManager : IDisposable
                     break;
                 }
 
-                owner = GetWindow(owner, 4);
+                owner = WindowInteropHelper.GetWindow(owner, 4);
             }
         }
 
-        return topmostModal;
+        return foregroundModal ?? topmostModal;
+    }
+
+    public (string handle, string title, Window window)? GetTopmostPopupWindow(string parentHandle)
+    {
+        var parent = GetWindow(parentHandle);
+        if (parent == null) return null;
+
+        var parentNativeHandle = WindowInteropHelper.GetNativeWindowHandle(parent);
+        if (parentNativeHandle == IntPtr.Zero) return null;
+
+        var candidates = GetWindowsForProcess(parentHandle)
+            .Where(candidate => candidate.handle != parentHandle)
+            .Where(candidate =>
+            {
+                var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(candidate.window);
+                return nativeHandle != IntPtr.Zero && WindowInteropHelper.IsWindowVisible(nativeHandle);
+            })
+            .ToList();
+
+        var foregroundHandle = WindowInteropHelper.GetForegroundWindow();
+        var foregroundWindow = candidates.FirstOrDefault(candidate =>
+            WindowInteropHelper.GetNativeWindowHandle(candidate.window) == foregroundHandle);
+        if (foregroundWindow.window != null) return foregroundWindow;
+
+        foreach (var candidate in candidates)
+        {
+            var owner = WindowInteropHelper.GetWindow(WindowInteropHelper.GetNativeWindowHandle(candidate.window), 4);
+            for (var depth = 0; owner != IntPtr.Zero && depth < 32; depth++)
+            {
+                if (owner == parentNativeHandle) return candidate;
+                owner = WindowInteropHelper.GetWindow(owner, 4);
+            }
+        }
+
+        return null;
+    }
+
+    public List<(string handle, string title, Window window)> GetWindowsForProcess(string parentHandle)
+    {
+        var parent = GetWindow(parentHandle);
+        if (parent == null) return [];
+
+        var processId = parent.Properties.ProcessId.ValueOrDefault;
+        if (processId <= 0) return [];
+
+        return GetTopLevelWindows()
+            .Where(window => window.Properties.ProcessId.ValueOrDefault == processId)
+            .Select(window => (handle: RegisterWindow(window), title: window.Title, window))
+            .ToList();
     }
 
     public List<(string handle, string title, string? processName)> ListWindows()
     {
-        var desktop = _automation.GetDesktop();
-        var elements = desktop.FindAllChildren(cf => cf.ByControlType(ControlType.Window));
-        var windows = elements
-            .Select(element => element.AsWindow())
-            .Where(window => window != null && !string.IsNullOrEmpty(window.Title))
-            .ToList();
+        var windows = GetTopLevelWindows();
 
         var activeNativeHandles = windows
-            .Select(window => GetNativeWindowHandle(window!))
+            .Select(WindowInteropHelper.GetNativeWindowHandle)
             .Where(nativeHandle => nativeHandle != IntPtr.Zero)
             .ToHashSet();
 
@@ -107,22 +160,19 @@ public class SessionManager : IDisposable
         }
 
         var result = new List<(string, string, string?)>();
-        foreach (var window in windows)
+        foreach (var window in windows.Where(window => !string.IsNullOrEmpty(window.Title)))
         {
-            if (window != null)
+            var handle = RegisterWindow(window);
+            string? processName = null;
+            try
             {
-                var handle = RegisterWindow(window);
-                string? processName = null;
-                try
-                {
-                    processName = window.Properties.ProcessId.TryGetValue(out var pid)
-                        ? System.Diagnostics.Process.GetProcessById(pid).ProcessName
-                        : null;
-                }
-                catch { }
-
-                result.Add((handle, window.Title, processName));
+                processName = window.Properties.ProcessId.TryGetValue(out var pid)
+                    ? System.Diagnostics.Process.GetProcessById(pid).ProcessName
+                    : null;
             }
+            catch { }
+
+            result.Add((handle, window.Title, processName));
         }
         return result;
     }
@@ -138,8 +188,8 @@ public class SessionManager : IDisposable
         var window = GetWindow(handle);
         if (window == null) return false;
 
-        var nativeHandle = GetNativeWindowHandle(window);
-        return nativeHandle != IntPtr.Zero && nativeHandle == GetForegroundWindow();
+        var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(window);
+        return nativeHandle != IntPtr.Zero && nativeHandle == WindowInteropHelper.GetForegroundWindow();
     }
 
     public void CloseWindow(string handle)
@@ -147,7 +197,7 @@ public class SessionManager : IDisposable
         var window = GetWindow(handle) ?? throw new Exception($"Window not found: {handle}");
         window.Close();
         _windows.Remove(handle);
-        var nativeHandle = GetNativeWindowHandle(window);
+        var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(window);
         if (nativeHandle != IntPtr.Zero)
         {
             _windowHandlesByNativeHandle.Remove(nativeHandle);
@@ -166,19 +216,13 @@ public class SessionManager : IDisposable
         _automation.Dispose();
     }
 
-    private static IntPtr GetNativeWindowHandle(Window window)
+    private List<Window> GetTopLevelWindows()
     {
-        return new IntPtr(window.Properties.NativeWindowHandle.ValueOrDefault);
+        return _automation.GetDesktop()
+            .FindAllChildren(cf => cf.ByControlType(ControlType.Window))
+            .Select(element => element.AsWindow())
+            .Where(window => window != null)
+            .Cast<Window>()
+            .ToList();
     }
-
-    [DllImport("user32.dll", EntryPoint = "GetWindow")]
-    private static extern IntPtr GetWindow(IntPtr windowHandle, uint command);
-
-    [DllImport("user32.dll", EntryPoint = "GetForegroundWindow")]
-    private static extern IntPtr GetForegroundWindow();
-
-    [DllImport("user32.dll", EntryPoint = "IsWindowEnabled")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool IsWindowEnabled(IntPtr windowHandle);
-
 }

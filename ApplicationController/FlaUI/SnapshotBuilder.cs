@@ -1,8 +1,8 @@
+using ApplicationController.FlaUI.Helper;
 using FlaUI.Core.AutomationElements;
-using FlaUI.Core.Definitions;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Xml.Linq;
+using ApplicationController.FlaUI.Model;
 
 namespace ApplicationController.FlaUI;
 
@@ -80,20 +80,20 @@ public partial class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxD
     {
         if (depth > context.MaxDepth || context.ItemLimitReached) return;
 
-        if (!context.IncludeOffscreen && !isRoot && IsOffscreen(element)) return;
+        if (!context.IncludeOffscreen && !isRoot && SnapshotHelper.IsOffscreen(element)) return;
 
-        var name = GetElementName(element);
-        var role = GetElementRole(element);
-        if (ShouldSkipSubtree(element, name, role)) return;
+        var name = SnapshotHelper.GetElementName(element);
+        var role = SnapshotHelper.GetElementRole(element);
+        if (SnapshotHelper.ShouldSkipSubtree(element, name, role)) return;
 
         List<AutomationElement> children;
         try { children = element.FindAllChildren().ToList(); }
         catch { children = []; }
 
-        var collapseWrapper = ShouldCollapseWrapper(element, children, role);
+        var collapseWrapper = SnapshotHelper.ShouldCollapseWrapper(element, children, role);
 
-        if (!collapseWrapper && !ShouldSkipElement(name, role)
-            && (!context.InteractiveOnly || IsInteractiveOrNamedText(element, name, role)))
+        if (!collapseWrapper && !SnapshotHelper.ShouldSkipElement(name, role)
+            && (!context.InteractiveOnly || SnapshotHelper.IsInteractiveOrNamedText(element, name, role)))
         {
             if (context.ItemCount >= context.MaxItems)
             {
@@ -110,12 +110,12 @@ public partial class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxD
             context.ItemCount++;
         }
 
-        if (CompactRows && role == "row") return;
+        if (CompactRows && role == "row" && !isRoot) return;
 
         // Process children
         try
         {
-            var rows = children.Where(IsRowElement).ToList();
+            var rows = children.Where(SnapshotHelper.IsRowElement).ToList();
             var omittedRows = 0;
             if (rows.Count > 0 && (context.RowOffset > 0 || context.RowLimit.HasValue))
             {
@@ -126,15 +126,15 @@ public partial class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxD
                     displayedRows = displayedRows.Take(context.RowLimit.Value).ToList();
                 }
 
-                var rowIndex = 0;
-                children = children.Where(child => !IsRowElement(child) ||
-                    (rowIndex < displayedRows.Count && ReferenceEquals(child, displayedRows[rowIndex++]))).ToList();
+                var displayedRowsByReference = new HashSet<AutomationElement>(displayedRows, ReferenceEqualityComparer.Instance);
+                children = children.Where(child => !SnapshotHelper.IsRowElement(child) ||
+                    displayedRowsByReference.Contains(child)).ToList();
             }
 
             foreach (var child in children)
             {
                 if (context.ItemLimitReached) break;
-                if (role == "button" && IsUnnamedImage(child)) continue;
+                if (role == "button" && SnapshotHelper.IsUnnamedImage(child)) continue;
                 BuildElementSnapshot(sb, windowHandle, child, depth + 1, context);
             }
 
@@ -149,34 +149,6 @@ public partial class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxD
         }
     }
 
-    protected static string GetText(AutomationElement element)
-    {
-        string? text = null;
-        // Try Value pattern first (for text inputs)
-        if (element.Patterns.Value.IsSupported)
-        {
-            text = element.Patterns.Value.Pattern.Value.ValueOrDefault;
-        }
-
-        // Fall back to Name property, avoiding CLR implementation type names.
-        if (string.IsNullOrEmpty(text))
-        {
-            text = element.Properties.Name.ValueOrDefault;
-            if (LooksLikeClrTypeName(text))
-            {
-                text = GetHelpText(element);
-            }
-        }
-
-        // Try Text pattern
-        if (string.IsNullOrEmpty(text) && element.Patterns.Text.IsSupported)
-        {
-            text = element.Patterns.Text.Pattern.DocumentRange.GetText(-1);
-        }
-
-        return text ?? "";
-    }
-
     protected virtual void AppendSnapshotHeader(StringBuilder sb)
     {
     }
@@ -184,40 +156,36 @@ public partial class SnapshotBuilder(ElementRegistry _elementRegistry, int _maxD
     protected virtual string BuildSystemMenuItemLine(string name, string refId, bool isEnabled)
     {
         var disabled = isEnabled ? string.Empty : " [disabled]";
-        return $"  - menuitem \"{EscapeName(name)}\" [ref={refId}]{disabled}";
+        return $"  - menuitem \"{SnapshotHelper.EscapeName(name)}\" [ref={refId}]{disabled}";
     }
 
     protected virtual string BuildElementLine(AutomationElement element, string refId, string? name, string role)
     {
-        var parts = new List<string>
-    {
-// Role first
-role
-    };
+        var parts = new List<string> { role };
 
-        var text = GetText(element);
+        var text = SnapshotHelper.GetText(element);
         if (!string.IsNullOrWhiteSpace(text))
         {
-            parts.Add($"[text={EscapeName(text)}]");
+            parts.Add($"[text={SnapshotHelper.EscapeName(text)}]");
         }
 
         // Name in quotes if present
         if (!string.IsNullOrEmpty(name))
         {
-            parts.Add($"\"{EscapeName(name)}\"");
+            parts.Add($"\"{SnapshotHelper.EscapeName(name)}\"");
         }
 
-        var automationId = GetAutomationId(element);
-        if (ShouldSurfaceAutomationId(element) && !string.IsNullOrWhiteSpace(automationId))
+        var automationId = SnapshotHelper.GetAutomationId(element);
+        if (SnapshotHelper.ShouldSurfaceAutomationId(element) && !string.IsNullOrWhiteSpace(automationId))
         {
-            parts.Add($"[automationId={EscapeName(automationId)}]");
+            parts.Add($"[automationId={SnapshotHelper.EscapeName(automationId)}]");
         }
 
         // Ref
         parts.Add($"[ref={refId}]");
 
         // State indicators
-        var states = GetStateIndicators(element);
+        var states = SnapshotHelper.GetStateIndicators(element);
         if (states.Count > 0)
         {
             parts.AddRange(states.Select(s => $"[{s}]"));
@@ -226,177 +194,6 @@ role
         return string.Join(" ", parts);
     }
 
-    private static string GetElementRole(AutomationElement element)
-    {
-        try
-        {
-            if (element == null) return "element";
-            var controlType = element.Properties.ControlType.ValueOrDefault;
-            return controlType switch
-            {
-                ControlType.Button => "button",
-                ControlType.Edit => "textbox",
-                ControlType.Text => "text",
-                ControlType.CheckBox => "checkbox",
-                ControlType.RadioButton => "radio",
-                ControlType.ComboBox => "combobox",
-                ControlType.List => "list",
-                ControlType.ListItem => "listitem",
-                ControlType.Menu => "menu",
-                ControlType.MenuItem => "menuitem",
-                ControlType.MenuBar => "menubar",
-                ControlType.Tree => "tree",
-                ControlType.TreeItem => "treeitem",
-                ControlType.Tab => "tablist",
-                ControlType.TabItem => "tab",
-                ControlType.Table => "table",
-                ControlType.DataItem => "row",
-                ControlType.Header => "header",
-                ControlType.HeaderItem => "columnheader",
-                ControlType.Slider => "slider",
-                ControlType.Spinner => "spinbutton",
-                ControlType.ProgressBar => "progressbar",
-                ControlType.Hyperlink => "link",
-                ControlType.Image => "image",
-                ControlType.Pane => "group",
-                ControlType.Group => "group",
-                ControlType.Window => "window",
-                ControlType.Document => "document",
-                ControlType.ToolBar => "toolbar",
-                ControlType.ToolTip => "tooltip",
-                ControlType.ScrollBar => "scrollbar",
-                ControlType.StatusBar => "status",
-                ControlType.Separator => "separator",
-                ControlType.Thumb => "thumb",
-                ControlType.TitleBar => "titlebar",
-                ControlType.DataGrid => "grid",
-                ControlType.Custom => "custom",
-                _ => "element"
-            };
-        }
-        catch
-        {
-            return "element";
-        }
-    }
-
-    private static string? GetElementName(AutomationElement element)
-    {
-        try
-        {
-            if (element == null) return null;
-            var name = element.Properties.Name.ValueOrDefault;
-            if (!string.IsNullOrWhiteSpace(name) && !LooksLikeClrTypeName(name)) return name;
-
-            var helpText = GetHelpText(element);
-            if (!string.IsNullOrWhiteSpace(helpText)) return helpText;
-
-            // Try automation ID as fallback for identification
-            var automationId = GetAutomationId(element);
-            if (!string.IsNullOrWhiteSpace(automationId) && automationId.Length < 50)
-            {
-                return $"[{automationId}]";
-            }
-
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    protected static List<string> GetStateIndicators(AutomationElement element)
-    {
-        var states = new List<string>();
-
-        try
-        {
-            if (!element.Properties.IsEnabled.ValueOrDefault)
-                states.Add("disabled");
-
-            if (element.Properties.IsOffscreen.ValueOrDefault)
-                states.Add("offscreen");
-
-            // Check for readonly (ValuePattern)
-            if (element.Patterns.Value.IsSupported)
-            {
-                var valuePattern = element.Patterns.Value.Pattern;
-                if (valuePattern.IsReadOnly.ValueOrDefault)
-                    states.Add("readonly");
-            }
-
-            // Check toggle state
-            if (element.Patterns.Toggle.IsSupported)
-            {
-                var toggleState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
-                if (toggleState == ToggleState.On)
-                    states.Add("checked");
-                else if (toggleState == ToggleState.Indeterminate)
-                    states.Add("indeterminate");
-            }
-
-            // Check selection state
-            if (element.Patterns.SelectionItem.IsSupported)
-            {
-                if (element.Patterns.SelectionItem.Pattern.IsSelected.ValueOrDefault)
-                    states.Add("selected");
-            }
-
-            // Check expanded state
-            if (element.Patterns.ExpandCollapse.IsSupported)
-            {
-                var expandState = element.Patterns.ExpandCollapse.Pattern.ExpandCollapseState.ValueOrDefault;
-                if (expandState == ExpandCollapseState.Expanded)
-                    states.Add("expanded");
-                else if (expandState == ExpandCollapseState.Collapsed)
-                    states.Add("collapsed");
-            }
-        }
-        catch
-        {
-            // Ignore state query errors
-        }
-
-        return states;
-    }
-
-    private static bool ShouldSkipElement(string? name, string role)
-    {
-        // Always include named elements
-        if (!string.IsNullOrEmpty(name)) return false;
-
-        // Always include actionable element types
-        if (role is "button" or "textbox" or "checkbox" or "radio" or "combobox"
-            or "listitem" or "menuitem" or "tab" or "treeitem" or "link" or "slider")
-        {
-            return false;
-        }
-
-        // Include structural elements that might contain others
-        if (role is "window" or "group" or "list" or "tree" or "tablist"
-            or "menu" or "menubar" or "toolbar" or "grid" or "table")
-        {
-            return false;
-        }
-
-        // Skip decorative/structural elements without names
-        if (role is "element" or "thumb" or "scrollbar" or "separator" or "titlebar")
-        {
-            return true;
-        }
-
-        return false;
-    }
-
-    protected static string EscapeName(string name)
-    {
-        return name
-            .Replace("\\", "\\\\")
-            .Replace("\"", "\\\"")
-            .Replace("\n", "\\n")
-            .Replace("\r", "");
-    }
 
     public string FindElements(
         string windowHandle,
@@ -414,35 +211,68 @@ role
             root = registeredRoot;
         }
 
-        var regex = TryCreateSearchRegex(query);
+        var regex = SnapshotHelper.TryCreateSearchRegex(query);
+        var roleFilter = SnapshotHelper.NormalizeRoleFilter(role);
         var matches = new List<(AutomationElement Element, List<AutomationElement> Path)>();
-        FindMatches(root, [], matches, regex, query, role, includeOffscreen, Math.Max(0, maxResults));
+        FindMatches(root, [], matches, regex, query, roleFilter, includeOffscreen, Math.Max(0, maxResults));
 
         if (matches.Count == 0) return "No matching elements found.";
 
         var sb = new StringBuilder();
         var refs = new Dictionary<AutomationElement, string>(ReferenceEqualityComparer.Instance);
+        var rootNodes = new List<FindElementTreeNode>();
+        var rootNodesByElement = new Dictionary<AutomationElement, FindElementTreeNode>(ReferenceEqualityComparer.Instance);
         foreach (var (element, path) in matches)
         {
-            for (var depth = 0; depth < path.Count; depth++)
+            FindElementTreeNode? parent = null;
+            foreach (var pathElement in path)
             {
-                var pathElement = path[depth];
-                if (!refs.TryGetValue(pathElement, out var refId))
+                var siblingsByElement = parent == null ? rootNodesByElement : parent.ChildrenByElement;
+                if (!siblingsByElement.TryGetValue(pathElement, out var node))
                 {
-                    refId = _elementRegistry.RegisterOrGet(windowHandle, pathElement);
-                    refs[pathElement] = refId;
+                    if (!refs.TryGetValue(pathElement, out var refId))
+                    {
+                        refId = _elementRegistry.RegisterOrGet(windowHandle, pathElement);
+                        refs[pathElement] = refId;
+                    }
+
+                    node = new FindElementTreeNode(pathElement, refId);
+                    siblingsByElement.Add(pathElement, node);
+                    if (parent == null)
+                        rootNodes.Add(node);
+                    else
+                        parent.Children.Add(node);
                 }
 
-                var name = GetElementName(pathElement);
-                var elementRole = GetElementRole(pathElement);
-                var line = elementRole == "row" && CompactRows
-                    ? BuildCompactRowLine(pathElement, refId, name, elementRole)
-                    : BuildElementLine(pathElement, refId, name, elementRole);
-                sb.AppendLine($"{new string(' ', depth * 2)}- {line}");
+                parent = node;
             }
         }
 
+        foreach (var node in rootNodes)
+            AppendFindElementTree(sb, node, 0);
+
         return sb.ToString();
+    }
+
+    private void AppendFindElementTree(StringBuilder sb, FindElementTreeNode node, int depth)
+    {
+        var name = SnapshotHelper.GetElementName(node.Element);
+        var role = SnapshotHelper.GetElementRole(node.Element);
+        var line = role == "row" && CompactRows
+            ? BuildCompactRowLine(node.Element, node.RefId, name, role)
+            : BuildElementLine(node.Element, node.RefId, name, role);
+        sb.AppendLine($"{new string(' ', depth * 2)}- {line}");
+
+        foreach (var child in node.Children)
+            AppendFindElementTree(sb, child, depth + 1);
+    }
+
+    private sealed class FindElementTreeNode(AutomationElement element, string refId)
+    {
+        public AutomationElement Element { get; } = element;
+        public string RefId { get; } = refId;
+        public List<FindElementTreeNode> Children { get; } = [];
+        public Dictionary<AutomationElement, FindElementTreeNode> ChildrenByElement { get; } = new(ReferenceEqualityComparer.Instance);
     }
 
     private void FindMatches(
@@ -458,10 +288,10 @@ role
         if (matches.Count >= maxResults) return;
 
         var path = new List<AutomationElement>(parentPath) { element };
-        var elementRole = GetElementRole(element);
-        if ((includeOffscreen || !IsOffscreen(element))
+        var elementRole = SnapshotHelper.GetElementRole(element);
+        if ((includeOffscreen || !SnapshotHelper.IsOffscreen(element))
             && (string.IsNullOrWhiteSpace(role) || string.Equals(role, elementRole, StringComparison.OrdinalIgnoreCase))
-            && MatchesQuery(element, query, regex))
+            && SnapshotHelper.MatchesQuery(element, query, regex))
         {
             matches.Add((element, path));
             if (matches.Count >= maxResults) return;
@@ -480,210 +310,10 @@ role
         }
     }
 
-    private static Regex? TryCreateSearchRegex(string? query)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return null;
-
-        try
-        {
-            return new Regex(query, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100));
-        }
-        catch (ArgumentException)
-        {
-            return null;
-        }
-    }
-
-    private static bool MatchesQuery(AutomationElement element, string? query, Regex? regex)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return true;
-
-        string? name = null;
-        try { name = element.Properties.Name.ValueOrDefault; }
-        catch { }
-
-        var values = new List<string?> { name, GetAutomationId(element), GetHelpText(element) };
-        try
-        {
-            if (element.Patterns.Value.IsSupported)
-                values.Add(element.Patterns.Value.Pattern.Value.ValueOrDefault);
-        }
-        catch
-        {
-        }
-
-        foreach (var value in values)
-        {
-            if (string.IsNullOrEmpty(value)) continue;
-            try
-            {
-                if (regex?.IsMatch(value) ?? value.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            catch (RegexMatchTimeoutException)
-            {
-            }
-        }
-
-        return false;
-    }
-
-    private static bool IsOffscreen(AutomationElement element)
-    {
-        try { return element.Properties.IsOffscreen.ValueOrDefault; }
-        catch { return false; }
-    }
-
-    private static bool IsRowElement(AutomationElement element)
-    {
-        try { return element.Properties.ControlType.ValueOrDefault == ControlType.DataItem; }
-        catch { return false; }
-    }
-
-    private static bool IsInteractiveOrNamedText(AutomationElement element, string? name, string role)
-    {
-        if (!string.IsNullOrWhiteSpace(name)) return true;
-        if (role is "button" or "textbox" or "checkbox" or "radio" or "combobox" or "tab"
-            or "tablist" or "row" or "dialog" or "window" or "menuitem" or "listitem"
-            or "treeitem" or "link" or "slider" or "spinbutton")
-        {
-            return true;
-        }
-
-        return role == "text" && !string.IsNullOrWhiteSpace(GetText(element));
-    }
-
     protected virtual bool CompactRows => false;
 
     protected virtual string BuildCompactRowLine(AutomationElement element, string refId, string? name, string role)
     {
         return BuildElementLine(element, refId, name, role);
     }
-
-    protected static IReadOnlyList<string> GetCompactRowValues(AutomationElement row)
-    {
-        try
-        {
-            return row.FindAllChildren()
-                .Select(GetCellValue)
-                .Where(value => !string.IsNullOrWhiteSpace(value))
-                .ToList();
-        }
-        catch
-        {
-            return [];
-        }
-    }
-
-    private static string GetCellValue(AutomationElement cell)
-    {
-        var value = GetText(cell).Trim();
-        if (!string.IsNullOrWhiteSpace(value)) return value;
-
-        try
-        {
-            return string.Join(" ", cell.FindAllChildren()
-                .Select(GetCellValue)
-                .Where(childValue => !string.IsNullOrWhiteSpace(childValue)));
-        }
-        catch
-        {
-            return string.Empty;
-        }
-    }
-
-    private static string? GetHelpText(AutomationElement element)
-    {
-        try { return element.Properties.HelpText.ValueOrDefault; }
-        catch { return null; }
-    }
-
-    protected static string? GetAutomationId(AutomationElement element)
-    {
-        try { return element.Properties.AutomationId.ValueOrDefault; }
-        catch { return null; }
-    }
-
-    private static bool LooksLikeClrTypeName(string? name)
-    {
-        return !string.IsNullOrWhiteSpace(name)
-            && name.Contains('.', StringComparison.Ordinal)
-            && (name.Contains("Command", StringComparison.OrdinalIgnoreCase)
-                || name.Contains("ViewModel", StringComparison.OrdinalIgnoreCase));
-    }
-
-    protected static bool ShouldSurfaceAutomationId(AutomationElement element)
-    {
-        try
-        {
-            var name = element.Properties.Name.ValueOrDefault;
-            return string.IsNullOrWhiteSpace(name) || LooksLikeClrTypeName(name);
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool ShouldSkipSubtree(AutomationElement element, string? name, string role)
-    {
-        if (role is "scrollbar" or "thumb") return true;
-
-        var automationId = GetAutomationId(element);
-        return IsScrollbarPart(name) || IsScrollbarPart(automationId);
-    }
-
-    private static bool IsScrollbarPart(string? value)
-    {
-        return !string.IsNullOrWhiteSpace(value)
-            && (value.Contains("PART_LineUpButton", StringComparison.OrdinalIgnoreCase)
-                || value.Contains("PART_LineDownButton", StringComparison.OrdinalIgnoreCase)
-                || value.Contains("PART_PageUp", StringComparison.OrdinalIgnoreCase)
-                || value.Contains("PART_PageDown", StringComparison.OrdinalIgnoreCase)
-                || value.Contains("PART_Thumb", StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static bool IsUnnamedImage(AutomationElement element)
-    {
-        try
-        {
-            return element.Properties.ControlType.ValueOrDefault == ControlType.Image
-                && string.IsNullOrWhiteSpace(element.Properties.Name.ValueOrDefault)
-                && string.IsNullOrWhiteSpace(GetHelpText(element));
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private static bool ShouldCollapseWrapper(AutomationElement element, IReadOnlyList<AutomationElement> children, string role)
-    {
-        if (children.Count != 1) return false;
-
-        try
-        {
-            var className = element.Properties.ClassName.ValueOrDefault;
-            var childClassName = children[0].Properties.ClassName.ValueOrDefault;
-            if (role == "textbox"
-                && string.Equals(className, "TextEditExtended", StringComparison.Ordinal)
-                && string.Equals(childClassName, className, StringComparison.Ordinal))
-            {
-                return true;
-            }
-
-            if (element.Properties.ControlType.ValueOrDefault == ControlType.Custom)
-            {
-                var parentValue = GetText(element).Trim();
-                var childValue = GetText(children[0]).Trim();
-                return !string.IsNullOrWhiteSpace(parentValue)
-                    && string.Equals(parentValue, childValue, StringComparison.Ordinal);
-            }
-        }
-        catch
-        {
-        }
-
-        return false;
-    }
-
 }
