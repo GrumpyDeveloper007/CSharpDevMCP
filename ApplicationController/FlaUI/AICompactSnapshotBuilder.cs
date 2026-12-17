@@ -24,6 +24,18 @@ public class AICompactSnapshotBuilder(ElementRegistry elementRegistry, int maxDe
     {
         var text = SnapshotHelper.GetText(element);
         var displayName = string.IsNullOrEmpty(name) ? text : name;
+        if (role == "button")
+        {
+            string? buttonName;
+            try { buttonName = element.Properties.Name.ValueOrDefault; }
+            catch { buttonName = null; }
+
+            var helpText = SnapshotHelper.GetHelpText(element);
+            displayName = !string.IsNullOrWhiteSpace(buttonName)
+                ? buttonName
+                : !string.IsNullOrWhiteSpace(helpText) ? helpText : displayName;
+        }
+
         var parts = new List<string> { role };
 
         if (!string.IsNullOrWhiteSpace(displayName))

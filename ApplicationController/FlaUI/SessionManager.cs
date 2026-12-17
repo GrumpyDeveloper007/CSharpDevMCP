@@ -15,6 +15,9 @@ public class SessionManager : IDisposable
     private readonly Dictionary<string, Application> _applications = [];
     private readonly Dictionary<string, Window> _windows = [];
     private readonly Dictionary<IntPtr, string> _windowHandlesByNativeHandle = [];
+    private readonly Dictionary<string, IntPtr> _nativeWindowHandlesByHandle = [];
+    private readonly Dictionary<string, int> _processIdsByHandle = [];
+    private readonly Dictionary<IntPtr, string> _windowTitlesByNativeHandle = [];
     private int _windowCounter = 0;
 
     public SessionManager()
@@ -22,28 +25,42 @@ public class SessionManager : IDisposable
         _automation = new UIA3Automation();
     }
 
-    public string RegisterWindow(Window window)
+    private string RegisterWindow(IntPtr nativeHandle, int processId)
     {
-        var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(window);
-        if (nativeHandle != IntPtr.Zero && _windowHandlesByNativeHandle.TryGetValue(nativeHandle, out var existingHandle))
+        if (_windowHandlesByNativeHandle.TryGetValue(nativeHandle, out var existingHandle))
         {
-            _windows[existingHandle] = window;
+            _nativeWindowHandlesByHandle[existingHandle] = nativeHandle;
+            _processIdsByHandle[existingHandle] = processId;
             return existingHandle;
         }
 
         var handle = $"w{++_windowCounter}";
-        _windows[handle] = window;
-        if (nativeHandle != IntPtr.Zero)
-        {
-            _windowHandlesByNativeHandle[nativeHandle] = handle;
-        }
-
+        _windowHandlesByNativeHandle[nativeHandle] = handle;
+        _nativeWindowHandlesByHandle[handle] = nativeHandle;
+        _processIdsByHandle[handle] = processId;
         return handle;
     }
 
-    public Window? GetWindow(string handle)
+    public Window? GetWindow(string? handle)
     {
-        return _windows.TryGetValue(handle, out var window) ? window : null;
+        if (string.IsNullOrEmpty(handle)) return null;
+        if (!_nativeWindowHandlesByHandle.TryGetValue(handle, out var nativeHandle)
+            || !WindowInteropHelper.IsWindowResponsive(nativeHandle))
+        {
+            return null;
+        }
+
+        if (_windows.TryGetValue(handle, out var window)) return window;
+
+        window = _automation.FromHandle(nativeHandle).AsWindow();
+        _windows[handle] = window;
+        return window;
+    }
+
+    public bool IsWindowResponsive(string handle)
+    {
+        return _nativeWindowHandlesByHandle.TryGetValue(handle, out var nativeHandle)
+            && WindowInteropHelper.IsWindowResponsive(nativeHandle);
     }
 
     public (string handle, string title, Window window)? GetTopmostModalChildWindow(string parentHandle)
@@ -132,47 +149,71 @@ public class SessionManager : IDisposable
 
     public List<(string handle, string title, Window window)> GetWindowsForProcess(string parentHandle)
     {
-        var parent = GetWindow(parentHandle);
-        if (parent == null) return [];
+        if (!IsWindowResponsive(parentHandle)
+            || !_processIdsByHandle.TryGetValue(parentHandle, out var processId)
+            || processId <= 0)
+        {
+            return [];
+        }
 
-        var processId = parent.Properties.ProcessId.ValueOrDefault;
-        if (processId <= 0) return [];
-
-        return GetTopLevelWindows()
-            .Where(window => window.Properties.ProcessId.ValueOrDefault == processId)
-            .Select(window => (handle: RegisterWindow(window), title: window.Title, window))
+        return ListWindowDetails()
+            .Where(candidate => _processIdsByHandle.TryGetValue(candidate.handle, out var candidateProcessId)
+                && candidateProcessId == processId)
+            .Select(candidate => (candidate.handle, candidate.title, window: GetWindow(candidate.handle)))
+            .Where(candidate => candidate.window != null)
+            .Select(candidate => (candidate.handle, candidate.title, candidate.window!))
             .ToList();
     }
 
     public List<(string handle, string title, string? processName)> ListWindows()
     {
-        var windows = GetTopLevelWindows();
+        return ListWindowDetails()
+            .Select(window => (window.handle, window.title, window.processName))
+            .ToList();
+    }
 
-        var activeNativeHandles = windows
-            .Select(WindowInteropHelper.GetNativeWindowHandle)
-            .Where(nativeHandle => nativeHandle != IntPtr.Zero)
-            .ToHashSet();
+    public List<(string handle, string title, string? processName, bool isResponsive)> ListWindowDetails()
+    {
+        var nativeHandles = WindowInteropHelper.GetTopLevelWindowHandles();
+
+        var activeNativeHandles = nativeHandles.ToHashSet();
 
         foreach (var staleHandle in _windowHandlesByNativeHandle.Keys.Where(handle => !activeNativeHandles.Contains(handle)).ToList())
         {
-            _windows.Remove(_windowHandlesByNativeHandle[staleHandle]);
+            var registeredHandle = _windowHandlesByNativeHandle[staleHandle];
+            _windows.Remove(registeredHandle);
+            _nativeWindowHandlesByHandle.Remove(registeredHandle);
+            _processIdsByHandle.Remove(registeredHandle);
             _windowHandlesByNativeHandle.Remove(staleHandle);
+            _windowTitlesByNativeHandle.Remove(staleHandle);
         }
 
-        var result = new List<(string, string, string?)>();
-        foreach (var window in windows.Where(window => !string.IsNullOrEmpty(window.Title)))
+        var result = new List<(string, string, string?, bool)>();
+        foreach (var nativeHandle in nativeHandles)
         {
-            var handle = RegisterWindow(window);
+            var threadId = WindowInteropHelper.GetWindowThreadProcessId(nativeHandle, out var nativeProcessId);
+            if (threadId == 0) continue;
+
+            var isResponsive = WindowInteropHelper.IsWindowResponsive(nativeHandle);
+            var title = !isResponsive && nativeProcessId == (uint)Environment.ProcessId
+                && _windowTitlesByNativeHandle.TryGetValue(nativeHandle, out var cachedTitle)
+                    ? cachedTitle
+                    : WindowInteropHelper.GetWindowTitle(nativeHandle, nativeProcessId, isResponsive);
+            if (string.IsNullOrEmpty(title)) continue;
+
+            if (nativeProcessId <= int.MaxValue)
+                _windowTitlesByNativeHandle[nativeHandle] = title;
+
+            var processId = nativeProcessId <= int.MaxValue ? (int)nativeProcessId : 0;
+            var handle = RegisterWindow(nativeHandle, processId);
             string? processName = null;
             try
             {
-                processName = window.Properties.ProcessId.TryGetValue(out var pid)
-                    ? System.Diagnostics.Process.GetProcessById(pid).ProcessName
-                    : null;
+                if (processId > 0) processName = System.Diagnostics.Process.GetProcessById(processId).ProcessName;
             }
             catch { }
 
-            result.Add((handle, window.Title, processName));
+            result.Add((handle, title, processName, isResponsive));
         }
         return result;
     }
@@ -195,13 +236,16 @@ public class SessionManager : IDisposable
     public void CloseWindow(string handle)
     {
         var window = GetWindow(handle) ?? throw new Exception($"Window not found: {handle}");
+        _nativeWindowHandlesByHandle.TryGetValue(handle, out var nativeHandle);
         window.Close();
         _windows.Remove(handle);
-        var nativeHandle = WindowInteropHelper.GetNativeWindowHandle(window);
         if (nativeHandle != IntPtr.Zero)
         {
             _windowHandlesByNativeHandle.Remove(nativeHandle);
+            _windowTitlesByNativeHandle.Remove(nativeHandle);
         }
+        _nativeWindowHandlesByHandle.Remove(handle);
+        _processIdsByHandle.Remove(handle);
     }
 
     public void Dispose()
@@ -213,16 +257,9 @@ public class SessionManager : IDisposable
         _applications.Clear();
         _windows.Clear();
         _windowHandlesByNativeHandle.Clear();
+        _nativeWindowHandlesByHandle.Clear();
+        _processIdsByHandle.Clear();
+        _windowTitlesByNativeHandle.Clear();
         _automation.Dispose();
-    }
-
-    private List<Window> GetTopLevelWindows()
-    {
-        return _automation.GetDesktop()
-            .FindAllChildren(cf => cf.ByControlType(ControlType.Window))
-            .Select(element => element.AsWindow())
-            .Where(window => window != null)
-            .Cast<Window>()
-            .ToList();
     }
 }

@@ -8,6 +8,8 @@ using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.ComponentModel;
 using ApplicationController.Model;
 
@@ -19,13 +21,52 @@ namespace ApplicationController.MCP;
 [McpServerToolType]
 public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactSnapshotBuilder _snapshotBuilder, ElementRegistry _elementRegistry)
 {
-    [McpServerTool, Description("List all application windows")]
+    private const string UnresponsiveWindowMessage = "Window is unresponsive (UI thread blocked)";
+
+    private (string handle, string title, string? processName, bool isResponsive)? FindApplicationWindow()
+    {
+        var applicationName = StaticSettings.SettingValues.ApplicationName;
+        var windows = _sessionManager.ListWindowDetails();
+        var exactMatch = windows.FirstOrDefault(window => string.Equals(
+            window.title, applicationName, StringComparison.InvariantCultureIgnoreCase));
+        if (!string.IsNullOrEmpty(exactMatch.handle)) return exactMatch;
+
+        var prefixMatch = windows.FirstOrDefault(window => window.title.StartsWith(
+            applicationName, StringComparison.InvariantCultureIgnoreCase));
+        return string.IsNullOrEmpty(prefixMatch.handle) ? null : prefixMatch;
+    }
+
+    private string? GetUnresponsiveApplicationMessage()
+    {
+        return FindApplicationWindow() is { } window && !_sessionManager.IsWindowResponsive(window.handle)
+            ? UnresponsiveWindowMessage
+            : null;
+    }
+
+    private string? GetUnresponsiveElementMessage(string elementRefId)
+    {
+        return _elementRegistry.TryGetElementWindowHandle(elementRefId, out var windowHandle)
+            && !_sessionManager.IsWindowResponsive(windowHandle)
+                ? UnresponsiveWindowMessage
+                : null;
+    }
+
+    private static CallToolResult UnresponsiveScreenshotResult()
+    {
+        return new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = UnresponsiveWindowMessage }],
+            IsError = true
+        };
+    }
+
+    [McpServerTool, Description("List application windows, marking unresponsive windows with [unresponsive].")]
     public string GetApplicationsNames()
     {
         var prefixes = StaticSettings.SettingValues.ApplicationNamePrefixes;
-        var applicationNames = _sessionManager.ListWindows()
+        var applicationNames = _sessionManager.ListWindowDetails()
             .Where(window => prefixes.Any(prefix => window.title.StartsWith(prefix, StringComparison.InvariantCultureIgnoreCase)))
-            .Select(window => window.title);
+            .Select(window => window.isResponsive ? window.title : $"{window.title} [unresponsive]");
 
         return string.Join(Environment.NewLine, applicationNames);
     }
@@ -34,10 +75,16 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     public string SetApplicationName(string applicationName)
     {
         StaticSettings.SettingValues.ApplicationName = applicationName;
+        if (FindApplicationWindow() is { } window)
+        {
+            if (!_sessionManager.IsWindowResponsive(window.handle)) return UnresponsiveWindowMessage;
+            _sessionManager.FocusWindow(window.handle);
+        }
+
         return GetSnapshot();
     }
 
-    [McpServerTool, Description("Get a UI snapshot. Optional rootRefId scopes the snapshot; activeWindowOnly defaults to true and can be set false to snapshot the parent window. maxDepth and maxItems bound output; includeOffscreen and interactiveOnly filter it; rowOffset and rowLimit page grid rows.")]
+    [McpServerTool, Description("Get a UI snapshot. Reports an unresponsive window before making UI Automation calls. Optional rootRefId scopes the snapshot; activeWindowOnly defaults to true and can be set false to snapshot the parent window. maxDepth and maxItems bound output; includeOffscreen and interactiveOnly filter it; rowOffset and rowLimit page grid rows.")]
     public string GetSnapshot(
         string? rootRefId = null,
         bool activeWindowOnly = true,
@@ -50,26 +97,32 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            var windows = _sessionManager.ListWindows();
-            var (handle, title, processName) = windows.SingleOrDefault(o => o.title.StartsWith(StaticSettings.SettingValues.ApplicationName, StringComparison.InvariantCultureIgnoreCase));
-            var window = _sessionManager.GetWindow(handle);
-            if (window == null) return $"Could not find window.";
+            var applicationWindow = FindApplicationWindow();
+            if (applicationWindow is not { } app) return "Could not find window.";
+            if (!app.isResponsive || !_sessionManager.IsWindowResponsive(app.handle)) return UnresponsiveWindowMessage;
 
-            string note = string.Empty;
+            var (handle, title, processName, _) = app;
+
             if (!string.IsNullOrWhiteSpace(rootRefId)
                 && _elementRegistry.TryGetElementWindowHandle(rootRefId, out var rootWindowHandle))
             {
                 handle = rootWindowHandle;
-                window = _sessionManager.GetWindow(handle);
-                if (window == null) return $"Could not find window for element ref {rootRefId}.";
+                if (!_sessionManager.IsWindowResponsive(handle)) return UnresponsiveWindowMessage;
             }
-            else if (activeWindowOnly && _sessionManager.GetTopmostModalChildWindow(handle) is { } modalWindow)
+
+            var window = _sessionManager.GetWindow(handle);
+            if (window == null) return $"Could not find window.";
+
+            string note = string.Empty;
+            if (string.IsNullOrWhiteSpace(rootRefId)
+                && activeWindowOnly && _sessionManager.GetTopmostModalChildWindow(handle) is { } modalWindow)
             {
                 note = $"Showing active modal window \"{modalWindow.title}\"; parent window is \"{title}\" (pass activeWindowOnly: false to snapshot the parent).{Environment.NewLine}";
                 handle = modalWindow.handle;
                 window = modalWindow.window;
             }
-            else if (activeWindowOnly && _sessionManager.GetTopmostPopupWindow(handle) is { } popupWindow)
+            else if (string.IsNullOrWhiteSpace(rootRefId)
+                && activeWindowOnly && _sessionManager.GetTopmostPopupWindow(handle) is { } popupWindow)
             {
                 note = $"Showing active popup window; parent window is \"{title}\" (pass activeWindowOnly: false to snapshot the parent).{Environment.NewLine}";
                 handle = popupWindow.handle;
@@ -100,10 +153,15 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found.";
+            if (GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             var text = ApplicationControllerHelper.GetElementText(element);
             if (includeDescendants || string.IsNullOrWhiteSpace(text))
@@ -138,10 +196,15 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found. ";
+            if (GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             var valuePattern = element.Patterns.Value;
             if (!useKeyboard && valuePattern.IsSupported && !valuePattern.Pattern.IsReadOnly.ValueOrDefault)
@@ -160,6 +223,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
 
                 Keyboard.Type(text);
                 if (pressEnter) Keyboard.Press(VirtualKeyShort.RETURN);
+                Wait.UntilInputIsProcessed();
             }
 
             var currentValue = ApplicationControllerHelper.GetCurrentValue(element);
@@ -172,25 +236,58 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
     }
 
-    //Element ref to capture. If omitted, captures the whole window.
-    [McpServerTool, Description("Take a screenshot of a window or specific element. ")]
-    public CallToolResult GetScreenshot()
+    // Element ref to capture. If omitted, captures the whole window.
+    [McpServerTool, Description("Take a screenshot of the application window or a specific element. Pass elementRefId to capture just that element. ")]
+    public CallToolResult GetScreenshot(string? elementRefId = null)
     {
         try
         {
-            var windows = _sessionManager.ListWindows();
-            var app = windows.SingleOrDefault(o => o.title.StartsWith(StaticSettings.SettingValues.ApplicationName, StringComparison.InvariantCultureIgnoreCase));
-            var window = _sessionManager.GetWindow(app.handle);
-            if (window == null)
+            AutomationElement? element = null;
+            Window? window = null;
+            if (!string.IsNullOrWhiteSpace(elementRefId))
             {
-                return new CallToolResult
+                if (_elementRegistry.GetElementCount() == 0)
                 {
-                    Content = [new TextContentBlock { Text = "Could not find window." }],
-                    IsError = true
-                };
+                    if (GetUnresponsiveApplicationMessage() is not null) return UnresponsiveScreenshotResult();
+                    if (GetSnapshot() == UnresponsiveWindowMessage) return UnresponsiveScreenshotResult();
+                }
+
+                element = _elementRegistry.GetElement(elementRefId);
+                if (element == null)
+                {
+                    return new CallToolResult
+                    {
+                        Content = [new TextContentBlock { Text = $"Element with ref {elementRefId} not found." }],
+                        IsError = true
+                    };
+                }
+                if (GetUnresponsiveElementMessage(elementRefId) is not null) return UnresponsiveScreenshotResult();
+            }
+            else
+            {
+                var applicationWindow = FindApplicationWindow();
+                if (applicationWindow is not { } app)
+                {
+                    return new CallToolResult
+                    {
+                        Content = [new TextContentBlock { Text = "Could not find window." }],
+                        IsError = true
+                    };
+                }
+                if (!app.isResponsive || !_sessionManager.IsWindowResponsive(app.handle)) return UnresponsiveScreenshotResult();
+
+                window = _sessionManager.GetWindow(app.handle);
+                if (window == null)
+                {
+                    return new CallToolResult
+                    {
+                        Content = [new TextContentBlock { Text = "Could not find window." }],
+                        IsError = true
+                    };
+                }
             }
 
-            using var capture = Capture.Element(window);
+            using var capture = element == null ? Capture.Element(window!) : Capture.Element(element);
 
             using var stream = new MemoryStream();
             capture.Bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
@@ -240,10 +337,15 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found.";
+            if (GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             var name = element.Properties.Name.ValueOrDefault ?? string.Empty;
             var automationId = element.Properties.AutomationId.ValueOrDefault ?? string.Empty;
@@ -274,12 +376,18 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var source = _elementRegistry.GetElement(sourceRefId);
             if (source == null) return $"Element with ref {sourceRefId} not found.";
             var target = _elementRegistry.GetElement(targetRefId);
             if (target == null) return $"Element with ref {targetRefId} not found.";
+            if (GetUnresponsiveElementMessage(sourceRefId) is { } unresponsiveSourceMessage) return unresponsiveSourceMessage;
+            if (GetUnresponsiveElementMessage(targetRefId) is { } unresponsiveTargetMessage) return unresponsiveTargetMessage;
 
             if (source.Properties.IsOffscreen.ValueOrDefault && source.Patterns.ScrollItem.IsSupported)
                 source.Patterns.ScrollItem.Pattern.ScrollIntoView();
@@ -309,10 +417,15 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             if (!Enum.TryParse<ScrollDirection>(direction, true, out var scrollDirection))
                 return $"Unknown scroll direction: {direction}. Use up, down, left, or right.";
             if (amount <= 0) return "Scroll amount must be greater than zero.";
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found.";
+            if (GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             Mouse.MoveTo(element.GetClickablePoint());
             switch (scrollDirection)
@@ -347,10 +460,16 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             if (!ApplicationControllerHelper.TryParseKeys(keys, out var virtualKeys))
                 return $"Unknown key or key combination: {keys}";
 
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
             var element = string.IsNullOrWhiteSpace(elementRefId) ? null : _elementRegistry.GetElement(elementRefId);
             if (!string.IsNullOrWhiteSpace(elementRefId) && element == null)
                 return $"Element with ref {elementRefId} not found.";
+            if (!string.IsNullOrWhiteSpace(elementRefId)
+                && GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             ApplicationControllerHelper.ValidateSnapshotScope(snapshotScope);
             if (element != null) ApplicationControllerHelper.FocusSafely(element);
@@ -373,10 +492,16 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
             var element = string.IsNullOrWhiteSpace(elementRefId) ? null : _elementRegistry.GetElement(elementRefId);
             if (!string.IsNullOrWhiteSpace(elementRefId) && element == null)
                 return $"Element with ref {elementRefId} not found.";
+            if (!string.IsNullOrWhiteSpace(elementRefId)
+                && GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             if (element != null) ApplicationControllerHelper.FocusSafely(element);
             Keyboard.Type(text);
@@ -404,13 +529,16 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             {
                 if (!_elementRegistry.TryGetElementWindowHandle(rootRefId, out handle))
                     return $"Element with ref {rootRefId} not found.";
+                if (!_sessionManager.IsWindowResponsive(handle)) return UnresponsiveWindowMessage;
                 window = _sessionManager.GetWindow(handle);
                 if (window == null) return $"Could not find window for element ref {rootRefId}.";
             }
             else
             {
-                var app = _sessionManager.ListWindows()
-                    .SingleOrDefault(item => item.title.StartsWith(StaticSettings.SettingValues.ApplicationName, StringComparison.InvariantCultureIgnoreCase));
+                var applicationWindow = FindApplicationWindow();
+                if (applicationWindow is not { } app) return "Could not find window.";
+                if (!app.isResponsive || !_sessionManager.IsWindowResponsive(app.handle)) return UnresponsiveWindowMessage;
+
                 handle = app.handle;
                 window = _sessionManager.GetWindow(handle);
                 if (window == null) return "Could not find window.";
@@ -440,15 +568,22 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             var comboBox = _elementRegistry.GetElement(comboBoxRefId);
             if (comboBox == null) return $"Element with ref {comboBoxRefId} not found.";
+            if (GetUnresponsiveElementMessage(comboBoxRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             if (comboBox.Patterns.ExpandCollapse.IsSupported)
                 comboBox.Patterns.ExpandCollapse.Pattern.Expand();
             else
                 Mouse.Click(comboBox.GetClickablePoint());
+
+            if (GetUnresponsiveElementMessage(comboBoxRefId) is { } unresponsiveAfterExpandMessage) return unresponsiveAfterExpandMessage;
 
             AutomationElement? item = null;
             var windows = _elementRegistry.TryGetElementWindowHandle(comboBoxRefId, out var windowHandle)
@@ -476,6 +611,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             }
 
             if (item == null) return $"Combo box item '{itemText}' not found.";
+            if (GetUnresponsiveElementMessage(comboBoxRefId) is { } unresponsiveBeforeSelectMessage) return unresponsiveBeforeSelectMessage;
 
             if (item.Properties.IsOffscreen.ValueOrDefault && item.Patterns.ScrollItem.IsSupported)
                 item.Patterns.ScrollItem.Pattern.ScrollIntoView();
@@ -524,10 +660,15 @@ public string FocusWindow(string handle)
     {
         try
         {
-            if (_elementRegistry.GetElementCount() == 0) GetSnapshot();
+            if (_elementRegistry.GetElementCount() == 0)
+            {
+                if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
+                GetSnapshot();
+            }
 
             if (_elementRegistry.TryGetSystemMenuWindowHandle(elementRefId, out var windowHandle))
             {
+                if (!_sessionManager.IsWindowResponsive(windowHandle)) return UnresponsiveWindowMessage;
                 var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
                 var result = SystemMenuHelper.RightClickWindowIcon(window, windowHandle);
                 _elementRegistry.CacheSystemMenuItems(windowHandle, SystemMenuHelper.GetSystemMenuItems(window));
@@ -536,29 +677,37 @@ public string FocusWindow(string handle)
 
             if (_elementRegistry.TryGetSystemMenuCommand(elementRefId, out windowHandle, out var command, out var isEnabled))
             {
+                if (!_sessionManager.IsWindowResponsive(windowHandle)) return UnresponsiveWindowMessage;
                 var window = _sessionManager.GetWindow(windowHandle) ?? throw new Exception($"Window not found: {windowHandle}");
                 return SystemMenuHelper.ExecuteSystemMenuCommand(window, windowHandle, command);
             }
 
             var element = _elementRegistry.GetElement(elementRefId);
             if (element == null) return $"Element with ref {elementRefId} not found. element count:{_elementRegistry.GetElementCount()}";
+            if (GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
             var elementName = element.Properties.Name.ValueOrDefault ?? elementRefId;
 
-            // Try Invoke pattern first (most reliable for buttons)
+            // Toggle first so checkbox state changes are not mistaken for selection or invocation.
+            if (!useMouse && leftClick && !doubleClick
+                && element.Patterns.Toggle.IsSupported)
+            {
+                element.Patterns.Toggle.Pattern.Toggle();
+                var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
+                var stateLabel = newState switch
+                {
+                    ToggleState.On => "checked",
+                    ToggleState.Off => "unchecked",
+                    ToggleState.Indeterminate => "indeterminate",
+                    _ => newState.ToString().ToLowerInvariant()
+                };
+                return $"Toggled {elementName} [{stateLabel}]";
+            }
+
+            // Try Invoke pattern for controls without a Toggle pattern.
             if (!useMouse && leftClick && !doubleClick && element.Patterns.Invoke.IsSupported)
             {
                 element.Patterns.Invoke.Pattern.Invoke();
                 return $"Invoked {elementName}";
-            }
-
-            // WPF ToggleButtons may expose Toggle without Invoke, but their commands run on click.
-            if (!useMouse && leftClick && !doubleClick
-                && element.Patterns.Toggle.IsSupported
-                && element.Properties.ControlType.ValueOrDefault != ControlType.Button)
-            {
-                element.Patterns.Toggle.Pattern.Toggle();
-                var newState = element.Patterns.Toggle.Pattern.ToggleState.ValueOrDefault;
-                return $"Toggled {elementName} to {newState}";
             }
 
             // Try SelectionItem pattern for list items
@@ -569,6 +718,9 @@ public string FocusWindow(string handle)
             }
 
             // Fall back to mouse click
+            if (_elementRegistry.TryGetElementWindowHandle(elementRefId, out var targetWindowHandle))
+                _sessionManager.FocusWindow(targetWindowHandle);
+
             if (element.Properties.IsOffscreen.ValueOrDefault && element.Patterns.ScrollItem.IsSupported)
                 element.Patterns.ScrollItem.Pattern.ScrollIntoView();
 
