@@ -10,7 +10,7 @@ namespace ApplicationController.MCP;
 [McpServerToolType]
 public class ApplicationMemoryMCP(MemoryService _memoryService)
 {
-    [McpServerTool, Description("Search saved memory by matching its key or search tags.")]
+    [McpServerTool, Description("search for any knowledge previously gained about the application")]
     public string GetMemory(string searchKey)
     {
         var memories = _memoryService.Search(searchKey);
@@ -19,16 +19,16 @@ public class ApplicationMemoryMCP(MemoryService _memoryService)
             : JsonSerializer.Serialize(memories, new JsonSerializerOptions { WriteIndented = true });
     }
 
-    [McpServerTool, Description("Add memory, appending its search tags and context to an existing key or creating a new record.")]
-    public string AddMemory(string searchKey, string searchTags, string context)
+    [McpServerTool, Description("Use this function to save high level application information that would be useful on future re-runs. Keep it simple. Will append by default.")]
+    public string AddMemory(string searchKey, string searchTags, string context, bool replace = false)
     {
         _memoryService.Add(new ApplicationMemory
         {
             SearchKey = searchKey,
             SearchTags = searchTags,
             Content = context
-        });
+        }, replace);
 
-        return "Memory saved.";
+        return replace ? "Memory replaced or created." : "Memory saved.";
     }
 }

@@ -21,7 +21,7 @@ public class MemoryService
         }
     }
 
-    public void Add(ApplicationMemory memory)
+    public void Add(ApplicationMemory memory, bool replace = false)
     {
         lock (_syncRoot)
         {
@@ -37,6 +37,12 @@ public class MemoryService
                     SearchTags = memory.SearchTags,
                     Content = memory.Content
                 });
+            }
+            else if (replace)
+            {
+                existing.SearchKey = memory.SearchKey.Trim();
+                existing.SearchTags = memory.SearchTags;
+                existing.Content = memory.Content;
             }
             else
             {
