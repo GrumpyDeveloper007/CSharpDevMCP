@@ -8,8 +8,6 @@ using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.ComponentModel;
 using ApplicationController.Model;
 
@@ -22,43 +20,6 @@ namespace ApplicationController.MCP;
 public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactSnapshotBuilder _snapshotBuilder, ElementRegistry _elementRegistry)
 {
     private const string UnresponsiveWindowMessage = "Window is unresponsive (UI thread blocked)";
-
-    private (string handle, string title, string? processName, bool isResponsive)? FindApplicationWindow()
-    {
-        var applicationName = StaticSettings.SettingValues.ApplicationName;
-        var windows = _sessionManager.ListWindowDetails();
-        var exactMatch = windows.FirstOrDefault(window => string.Equals(
-            window.title, applicationName, StringComparison.InvariantCultureIgnoreCase));
-        if (!string.IsNullOrEmpty(exactMatch.handle)) return exactMatch;
-
-        var prefixMatch = windows.FirstOrDefault(window => window.title.StartsWith(
-            applicationName, StringComparison.InvariantCultureIgnoreCase));
-        return string.IsNullOrEmpty(prefixMatch.handle) ? null : prefixMatch;
-    }
-
-    private string? GetUnresponsiveApplicationMessage()
-    {
-        return FindApplicationWindow() is { } window && !_sessionManager.IsWindowResponsive(window.handle)
-            ? UnresponsiveWindowMessage
-            : null;
-    }
-
-    private string? GetUnresponsiveElementMessage(string elementRefId)
-    {
-        return _elementRegistry.TryGetElementWindowHandle(elementRefId, out var windowHandle)
-            && !_sessionManager.IsWindowResponsive(windowHandle)
-                ? UnresponsiveWindowMessage
-                : null;
-    }
-
-    private static CallToolResult UnresponsiveScreenshotResult()
-    {
-        return new CallToolResult
-        {
-            Content = [new TextContentBlock { Text = UnresponsiveWindowMessage }],
-            IsError = true
-        };
-    }
 
     [McpServerTool, Description("List application windows, marking unresponsive windows with [unresponsive].")]
     public string GetApplicationsNames()
@@ -749,6 +710,43 @@ public string FocusWindow(string handle)
             return $"Exception: {ex.Message}";
         }
 
+    }
+
+    private (string handle, string title, string? processName, bool isResponsive)? FindApplicationWindow()
+    {
+        var applicationName = StaticSettings.SettingValues.ApplicationName;
+        var windows = _sessionManager.ListWindowDetails();
+        var exactMatch = windows.FirstOrDefault(window => string.Equals(
+            window.title, applicationName, StringComparison.InvariantCultureIgnoreCase));
+        if (!string.IsNullOrEmpty(exactMatch.handle)) return exactMatch;
+
+        var prefixMatch = windows.FirstOrDefault(window => window.title.StartsWith(
+            applicationName, StringComparison.InvariantCultureIgnoreCase));
+        return string.IsNullOrEmpty(prefixMatch.handle) ? null : prefixMatch;
+    }
+
+    private string? GetUnresponsiveApplicationMessage()
+    {
+        return FindApplicationWindow() is { } window && !_sessionManager.IsWindowResponsive(window.handle)
+            ? UnresponsiveWindowMessage
+            : null;
+    }
+
+    private string? GetUnresponsiveElementMessage(string elementRefId)
+    {
+        return _elementRegistry.TryGetElementWindowHandle(elementRefId, out var windowHandle)
+            && !_sessionManager.IsWindowResponsive(windowHandle)
+                ? UnresponsiveWindowMessage
+                : null;
+    }
+
+    private static CallToolResult UnresponsiveScreenshotResult()
+    {
+        return new CallToolResult
+        {
+            Content = [new TextContentBlock { Text = UnresponsiveWindowMessage }],
+            IsError = true
+        };
     }
 
 

@@ -2,13 +2,12 @@
 using System.Collections.Generic;
 using System.Text;
 
-namespace ApplicationController.Model
+namespace ApplicationController.Model;
+
+public enum ScrollDirection
 {
-    public enum ScrollDirection
-    {
-        Up,
-        Down,
-        Left,
-        Right
-    }
+    Up,
+    Down,
+    Left,
+    Right
 }

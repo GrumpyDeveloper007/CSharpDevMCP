@@ -2,6 +2,7 @@
 
 using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Definitions;
+using ModelContextProtocol.Protocol;
 using System.Text.RegularExpressions;
 
 namespace ApplicationController.FlaUI.Helper;
@@ -430,6 +431,4 @@ public static class SnapshotHelper
 
         return states;
     }
-
-
 }

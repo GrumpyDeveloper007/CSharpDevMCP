@@ -1,5 +1,6 @@
 ﻿using ApplicationController.FlaUI;
 using ApplicationController.MCP;
+using ApplicationController.Services;
 using ApplicationController.Settings;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -53,6 +54,7 @@ builder.Services.AddSingleton<ElementRegistry, ElementRegistry>();
 builder.Services.AddSingleton<SessionManager, SessionManager>();
 builder.Services.AddSingleton<SnapshotBuilder, SnapshotBuilder>();
 builder.Services.AddSingleton<AICompactSnapshotBuilder, AICompactSnapshotBuilder>();
+builder.Services.AddSingleton<MemoryService>();
 
 var server = builder.Build();
 
