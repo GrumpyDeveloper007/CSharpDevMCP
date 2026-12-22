@@ -10,22 +10,34 @@ namespace ApplicationController.MCP;
 [McpServerToolType]
 public class ApplicationMemoryMCP(MemoryService _memoryService)
 {
-    [McpServerTool, Description("search for any knowledge previously gained about the application")]
-    public string GetMemory(string searchKey)
+    [McpServerTool, Description("Use this to recall past lessons relating to a context")]
+    public string GetMemory(string lessonKey)
     {
-        var memories = _memoryService.Search(searchKey);
+        var memories = _memoryService.Search(lessonKey);
         return memories.Count == 0
             ? "No matching memory found."
             : JsonSerializer.Serialize(memories, new JsonSerializerOptions { WriteIndented = true });
     }
 
+    [McpServerTool, Description("Get all lessonKey")]
+    public string GetMemoryKeys()
+    {
+        var memories = _memoryService.Search("");
+        var result = "";
+        foreach (var item in memories)
+        {
+            result += $"{item.SearchKey}/n";
+        }
+        return result;
+    }
+
     [McpServerTool, Description("Use this function to save high level application information that would be useful on future re-runs. Keep it simple. Will append by default.")]
-    public string AddMemory(string searchKey, string searchTags, string context, bool replace = false)
+    public string AddMemory(string lessonKey, string lessonTags, string context, bool replace = false)
     {
         _memoryService.Add(new ApplicationMemory
         {
-            SearchKey = searchKey,
-            SearchTags = searchTags,
+            SearchKey = lessonKey,
+            SearchTags = lessonTags,
             Content = context
         }, replace);
 
