@@ -23,7 +23,7 @@ public class ApplicationStopStartMCP
     [McpServerTool, Description("Starts an application under test")]
     public string StartApplication(string name)
     {
-        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StartApplication), LogHelper.SanitizeLogValue(name));
+        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StartApplication), LogHelper.SanitiseLogValue(name));
         var application = FindApplication(name);
         if (application is null) return $"Application '{name}' is not configured in Values.Applications.";
         if (string.IsNullOrWhiteSpace(application.Path)) return $"Application '{name}' has no executable path configured.";
@@ -43,7 +43,7 @@ public class ApplicationStopStartMCP
     [McpServerTool, Description("Stops an application under test")]
     public string StopApplication(string name)
     {
-        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StopApplication), LogHelper.SanitizeLogValue(name));
+        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StopApplication), LogHelper.SanitiseLogValue(name));
         var application = FindApplication(name);
         if (application is null) return $"Application '{name}' is not configured in Values.Applications.";
         if (string.IsNullOrWhiteSpace(application.Path)) return $"Application '{name}' has no executable path configured.";

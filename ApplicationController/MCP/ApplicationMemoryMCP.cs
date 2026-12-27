@@ -14,7 +14,7 @@ public class ApplicationMemoryMCP(MemoryService _memoryService)
     [McpServerTool, Description("Use this to recall past lessons before running a UI test plan")]
     public string GetMemory(string lessonKey)
     {
-        Log.Information("Invoked MCP tool {Operation} with {LessonKeyLength}", nameof(GetMemory), lessonKey?.Length);
+        Log.Information("Invoked MCP tool {Operation} with {LessonKeyLength}", nameof(GetMemory), lessonKey);
         var memories = _memoryService.Search(lessonKey);
         return memories.Count == 0
             ? "No matching memory found."
@@ -39,7 +39,7 @@ public class ApplicationMemoryMCP(MemoryService _memoryService)
     {
         Log.Information(
             "Invoked MCP tool {Operation} with {LessonKeyLength}, {LessonTagsLength}, {ContextLength}, {Replace}",
-            nameof(AddMemory), lessonKey?.Length, lessonTags?.Length, context?.Length, replace);
+            nameof(AddMemory), lessonKey.Length, lessonTags.Length, context.Length, replace);
         _memoryService.Add(new ApplicationMemory
         {
             SearchKey = lessonKey,

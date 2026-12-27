@@ -6,7 +6,7 @@ namespace ApplicationController.Services;
 public class MemoryService
 {
     private readonly string _filePath = Path.Combine(AppContext.BaseDirectory, "application-memory.json");
-    private readonly object _syncRoot = new();
+    private readonly Lock _syncRoot = new();
     private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
     private List<ApplicationMemory>? memory;
 

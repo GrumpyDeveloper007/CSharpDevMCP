@@ -65,6 +65,7 @@ builder.Services.AddSingleton<ElementRegistry, ElementRegistry>();
 builder.Services.AddSingleton<SessionManager, SessionManager>();
 builder.Services.AddSingleton<SnapshotBuilder, SnapshotBuilder>();
 builder.Services.AddSingleton<AICompactSnapshotBuilder, AICompactSnapshotBuilder>();
+builder.Services.AddSingleton<ApplicationControllerService>();
 builder.Services.AddSingleton<MemoryService>();
 
 var server = builder.Build();
@@ -75,7 +76,7 @@ if (Debugger.IsAttached)
     var registry = new ElementRegistry();
     var snapshot = new SnapshotBuilder(registry);
 
-    var test = new ApplicationControllerMCP(session, new AICompactSnapshotBuilder(registry), registry);
+    var test = new ApplicationControllerMCP(new ApplicationControllerService(session, new AICompactSnapshotBuilder(registry), registry));
     //"CSharpDevMCP (Debugging) - ApplicationControllerMCP.cs* - Microsoft Visual Studio"
     var appNames = test.GetApplicationsNames();
     var windows = session.ListWindows();
