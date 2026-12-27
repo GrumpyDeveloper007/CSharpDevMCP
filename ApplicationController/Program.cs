@@ -7,7 +7,16 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Serilog;
 using System.Diagnostics;
+
+var logPath = Path.Combine(AppContext.BaseDirectory, "logs", "app-.txt");
+
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Debug()
+    .WriteTo.File(logPath, rollingInterval: RollingInterval.Day, outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {Message:lj}{NewLine}{Exception}")
+    .CreateLogger();
+Log.Information("Application started.");
 
 
 IConfigurationRoot config = new ConfigurationBuilder()
@@ -24,7 +33,9 @@ if (settings == null)
 }
 StaticSettings.SettingValues = settings;
 
+
 var useHttpTransport = args.Any(arg => string.Equals(arg, "http", StringComparison.OrdinalIgnoreCase));
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.AddConsole(consoleLogOptions =>
 {
@@ -88,7 +99,14 @@ if (useHttpTransport)
     server.MapMcp();
 }
 
-await server.RunAsync();
+try
+{
+    await server.RunAsync();
+}
+finally
+{
+    Log.CloseAndFlush();
+}
 
 
 

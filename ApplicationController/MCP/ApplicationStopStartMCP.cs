@@ -1,5 +1,7 @@
-﻿using ApplicationController.Settings;
+﻿using ApplicationController.Helper;
+using ApplicationController.Settings;
 using ModelContextProtocol.Server;
+using Serilog;
 using System.ComponentModel;
 using System.Diagnostics;
 
@@ -11,6 +13,7 @@ public class ApplicationStopStartMCP
     [McpServerTool, Description("Lists applications under test")]
     public string ListApplications()
     {
+        Log.Information("Invoked MCP tool {Operation}", nameof(ListApplications));
         var applications = StaticSettings.SettingValues.Applications;
         return applications.Count == 0
             ? "No applications are configured in Values.Applications."
@@ -20,6 +23,7 @@ public class ApplicationStopStartMCP
     [McpServerTool, Description("Starts an application under test")]
     public string StartApplication(string name)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StartApplication), LogHelper.SanitizeLogValue(name));
         var application = FindApplication(name);
         if (application is null) return $"Application '{name}' is not configured in Values.Applications.";
         if (string.IsNullOrWhiteSpace(application.Path)) return $"Application '{name}' has no executable path configured.";
@@ -39,6 +43,7 @@ public class ApplicationStopStartMCP
     [McpServerTool, Description("Stops an application under test")]
     public string StopApplication(string name)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(StopApplication), LogHelper.SanitizeLogValue(name));
         var application = FindApplication(name);
         if (application is null) return $"Application '{name}' is not configured in Values.Applications.";
         if (string.IsNullOrWhiteSpace(application.Path)) return $"Application '{name}' has no executable path configured.";
@@ -65,4 +70,5 @@ public class ApplicationStopStartMCP
     private static Application? FindApplication(string name) =>
         StaticSettings.SettingValues.Applications.FirstOrDefault(application =>
             string.Equals(application.Name, name, StringComparison.OrdinalIgnoreCase));
+
 }

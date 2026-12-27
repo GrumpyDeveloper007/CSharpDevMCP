@@ -8,6 +8,7 @@ using FlaUI.Core.Input;
 using FlaUI.Core.WindowsAPI;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
+using Serilog;
 using System.ComponentModel;
 using ApplicationController.Model;
 
@@ -24,6 +25,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     [McpServerTool, Description("List application windows, marking unresponsive windows with [unresponsive].")]
     public string GetApplicationsNames()
     {
+        Log.Information("Invoked MCP tool {Operation}", nameof(GetApplicationsNames));
         var prefixes = StaticSettings.SettingValues.ApplicationNamePrefixes;
         var applicationNames = _sessionManager.ListWindowDetails()
             .Where(window => prefixes.Any(prefix => window.title.StartsWith(prefix, StringComparison.InvariantCultureIgnoreCase)))
@@ -35,6 +37,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     [McpServerTool, Description("Set the application to control/view")]
     public string SetApplicationName(string applicationName)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ApplicationName}", nameof(SetApplicationName), LogHelper.SanitizeLogValue(applicationName));
         StaticSettings.SettingValues.ApplicationName = applicationName;
         if (FindApplicationWindow() is { } window)
         {
@@ -58,6 +61,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {RootRefId}, {ActiveWindowOnly}, {MaxDepth}, {MaxItems}, {IncludeOffscreen}, {InteractiveOnly}, {RowOffset}, {RowLimit}",
+                nameof(GetSnapshot), LogHelper.SanitizeLogValue(rootRefId), activeWindowOnly, maxDepth, maxItems, includeOffscreen, interactiveOnly, rowOffset, rowLimit);
             var applicationWindow = FindApplicationWindow();
             if (applicationWindow is not { } app) return "Could not find window.";
             if (!app.isResponsive || !_sessionManager.IsWindowResponsive(app.handle)) return UnresponsiveWindowMessage;
@@ -104,6 +110,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(GetSnapshot));
             return $"Exception: {ex.Message}";
         }
     }
@@ -114,6 +121,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information("Invoked MCP tool {Operation} with {ElementRefId}, {IncludeDescendants}", nameof(GetText), LogHelper.SanitizeLogValue(elementRefId), includeDescendants);
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -148,6 +156,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(GetText));
             return string.IsNullOrWhiteSpace(ex.Message) ? "Unable to get element text." : $"Exception: {ex.Message}";
         }
     }
@@ -157,6 +166,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {ElementRefId}, {TextLength}, {Clear}, {PressEnter}, {UseKeyboard}",
+                nameof(SetText), LogHelper.SanitizeLogValue(elementRefId), text?.Length, clear, pressEnter, useKeyboard);
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -170,7 +182,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
             var valuePattern = element.Patterns.Value;
             if (!useKeyboard && valuePattern.IsSupported && !valuePattern.Pattern.IsReadOnly.ValueOrDefault)
             {
-                valuePattern.Pattern.SetValue(text);
+                valuePattern.Pattern.SetValue(text ?? "");
                 if (pressEnter) Keyboard.Press(VirtualKeyShort.RETURN);
             }
             else
@@ -182,7 +194,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                     Keyboard.Press(VirtualKeyShort.BACK);
                 }
 
-                Keyboard.Type(text);
+                Keyboard.Type(text ?? "");
                 if (pressEnter) Keyboard.Press(VirtualKeyShort.RETURN);
                 Wait.UntilInputIsProcessed();
             }
@@ -193,6 +205,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(SetText));
             return $"Exception: {ex.Message}";
         }
     }
@@ -203,6 +216,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information("Invoked MCP tool {Operation} with {ElementRefId}", nameof(GetScreenshot), LogHelper.SanitizeLogValue(elementRefId));
             AutomationElement? element = null;
             Window? window = null;
             if (!string.IsNullOrWhiteSpace(elementRefId))
@@ -259,6 +273,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(GetScreenshot));
             return new CallToolResult
             {
                 Content = [new TextContentBlock { Text = $"Exception: {ex.Message}" }],
@@ -271,6 +286,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     [McpServerTool, Description("Left-click an element or a window system menu item. Set useMouse to true to force a real mouse click.")]
     public string Click(string elementRefId, bool useMouse = false)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ElementRefId}, {UseMouse}", nameof(Click), LogHelper.SanitizeLogValue(elementRefId), useMouse);
         var doubleClick = false;
         var leftClick = true;
         return Click(leftClick, doubleClick, elementRefId, useMouse);
@@ -279,6 +295,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     [McpServerTool, Description("Right-click an element or the window system menu icon")]
     public string RightClick(string elementRefId)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ElementRefId}", nameof(RightClick), LogHelper.SanitizeLogValue(elementRefId));
         var doubleClick = false;
         var leftClick = false;
         return Click(leftClick, doubleClick, elementRefId, false);
@@ -287,6 +304,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     [McpServerTool, Description("Double click on a element")]
     public string DoubleClick(string elementRefId)
     {
+        Log.Information("Invoked MCP tool {Operation} with {ElementRefId}", nameof(DoubleClick), LogHelper.SanitizeLogValue(elementRefId));
         var doubleClick = true;
         var leftClick = true;
         return Click(leftClick, doubleClick, elementRefId, false);
@@ -298,6 +316,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information("Invoked MCP tool {Operation} with {ElementRefId}", nameof(GetElementDetails), LogHelper.SanitizeLogValue(elementRefId));
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -328,6 +347,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(GetElementDetails));
             return string.IsNullOrWhiteSpace(ex.Message) ? "Unable to get element details." : $"Exception: {ex.Message}";
         }
     }
@@ -337,6 +357,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {SourceRefId}, {TargetRefId}",
+                nameof(DragAndDrop), LogHelper.SanitizeLogValue(sourceRefId), LogHelper.SanitizeLogValue(targetRefId));
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -366,6 +389,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(DragAndDrop));
             return $"Exception: {ex.Message}";
         }
     }
@@ -375,6 +399,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {ElementRefId}, {Direction}, {Amount}",
+                nameof(Scroll), LogHelper.SanitizeLogValue(elementRefId), LogHelper.SanitizeLogValue(direction), amount);
             if (!Enum.TryParse<ScrollDirection>(direction, true, out var scrollDirection))
                 return $"Unknown scroll direction: {direction}. Use up, down, left, or right.";
             if (amount <= 0) return "Scroll amount must be greater than zero.";
@@ -409,6 +436,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(Scroll));
             return $"Exception: {ex.Message}";
         }
     }
@@ -418,6 +446,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {Keys}, {ElementRefId}, {SnapshotScope}",
+                nameof(PressKey), LogHelper.SanitizeLogValue(keys), LogHelper.SanitizeLogValue(elementRefId), LogHelper.SanitizeLogValue(snapshotScope));
             if (!ApplicationControllerHelper.TryParseKeys(keys, out var virtualKeys))
                 return $"Unknown key or key combination: {keys}";
 
@@ -444,6 +475,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(PressKey));
             return $"Exception: {ex.Message}";
         }
     }
@@ -453,6 +485,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {TextLength}, {ElementRefId}",
+                nameof(SendKeys), text?.Length, LogHelper.SanitizeLogValue(elementRefId));
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -465,11 +500,12 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
                 && GetUnresponsiveElementMessage(elementRefId) is { } unresponsiveElementMessage) return unresponsiveElementMessage;
 
             if (element != null) ApplicationControllerHelper.FocusSafely(element);
-            Keyboard.Type(text);
+            Keyboard.Type(text ?? "");
             return $"Typed text into {(element == null ? "focused element" : elementRefId)}.";
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(SendKeys));
             return $"Exception: {ex.Message}";
         }
     }
@@ -484,6 +520,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {QueryLength}, {Role}, {RootRefId}, {IncludeOffscreen}, {MaxResults}",
+                nameof(FindElements), query?.Length, LogHelper.SanitizeLogValue(role), LogHelper.SanitizeLogValue(rootRefId), includeOffscreen, maxResults);
             string handle;
             Window? window;
             if (!string.IsNullOrWhiteSpace(rootRefId))
@@ -520,6 +559,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(FindElements));
             return $"Exception: {ex.Message}";
         }
     }
@@ -529,6 +569,9 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
     {
         try
         {
+            Log.Information(
+                "Invoked MCP tool {Operation} with {ComboBoxRefId}, {ItemTextLength}",
+                nameof(SelectComboBoxItem), LogHelper.SanitizeLogValue(comboBoxRefId), itemText?.Length);
             if (_elementRegistry.GetElementCount() == 0)
             {
                 if (GetUnresponsiveApplicationMessage() is { } unresponsiveMessage) return unresponsiveMessage;
@@ -589,6 +632,7 @@ public class ApplicationControllerMCP(SessionManager _sessionManager, AICompactS
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", nameof(SelectComboBoxItem));
             return $"Exception: {ex.Message}";
         }
     }
@@ -707,6 +751,7 @@ public string FocusWindow(string handle)
         }
         catch (Exception ex)
         {
+            Log.Error(ex, "Unhandled exception in {Operation}", "Click");
             return $"Exception: {ex.Message}";
         }
 

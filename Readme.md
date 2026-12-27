@@ -1,32 +1,59 @@
-# Initial setup
+# Developer MCP toolkit
 
-## Config files 
+CSharpDevMCP provides MCP tools for reviewing Git changes and applying lessons from previous code reviews. 
 
-Create local.settings.json for CSharpDevMCP
+ApplicationController provides MCP tools for inspecting and interacting with Windows desktop applications.
 
+## Configure the servers
+
+Each server loads `local.settings.json` from its working directory. Create the settings file in the project before building so it is copied to the output directory, and make sure your MCP client starts the executable with that output directory as its working directory. Keep these local settings files out of source control, especially if they contain credentials.
+
+### CSharpDevMCP
+
+Create `CSharpDevMCP\local.settings.json`. `PathToSolution` should be the root directory of the Git repository to inspect. The AI settings are used by the past-lessons tools; the Git change tools do not require them.
+
+```json
 {
   "Values": {
-    "PathToSolution": "<Path to your test project>"
+    "PathToSolution": "C:\\path\\to\\your\\repository",
+    "LessonsMdFilePath": "C:\\path\\to\\your\\repository\\Lessons.md",
+    "ApiKey": "<your-api-key>",
+    "EndPoint": "<your-model-endpoint>",
+    "ClientName": "<your-model-name>",
+    "MaxTokens": 10000
   }
 }
+```
 
-Create local.settings.json for ApplicationController
+### ApplicationController
 
+Create `ApplicationController\local.settings.json`. `ApplicationName` is the window title of the application to control. `Applications` can be used by the application start/stop tools to map names to executable paths.
+
+```json
 {
   "Values": {
-   "ApplicationName": "Calculator"
-   }
+    "ApplicationName": "Calculator",
+    "ApplicationNamePrefixes": [],
+    "ServerInstructions": "",
+    "Applications": [
+      {
+        "Name": "Calculator",
+        "Path": "C:\\Windows\\System32\\calc.exe"
+      }
+    ]
+  }
 }
+```
 
-## MCP Configuration
+## Connect from an MCP client
 
-Create sample .mcp.json file in the root of your solution with the following content:
+Add a `.mcp.json` file to your solution or workspace root. Update the executable paths to match your checkout and build configuration.
 
 ```json
 {
   "inputs": [],
   "servers": {
-    "test": {
+    "CSharpDevMCP": {
       "type": "stdio",
       "command": "<Path to exe>\\CSharpDevMCP.exe",
       "args": [],
@@ -41,25 +68,28 @@ Create sample .mcp.json file in the root of your solution with the following con
     }
   }
 }
-
-
 ```
 
-# Test MCP
+Restart the MCP servers in your client after changing the configuration or rebuilding the executables.
 
-Try the following query : call the 'run_test' function
-It should say something like : Output of run_test: It works!
+## Available tools
 
-If you have a .mcp.json file open in visual studio, you can stop and restart this tool (this is useful for testing changes to the tool).
+### Git and code-review helpers
 
-# Sample query
+- `GetPendingChanges` — list uncommitted changes.
+- `GetBranchChanges` — list changes on the current branch.
+- `GetPastLessons` and `GetPastLessonsBranch` — check changed code against lessons in the configured Markdown file. These tools require valid AI endpoint settings.
 
-## Code review
+The change and lesson tools accept a comma-separated `subPath`, relative to `PathToSolution` (for example, `\CSharpDevMCP`).
 
-Run copilot with the following query : call get_pending_changes and produce a code review of the changes, use get_past_lessons to load past lessons learned.
+### Windows UI automation
 
-or to review changes on your branch : call Get_branch_changes and produce a code review of the changes
+ApplicationController can list and select windows, retrieve UI snapshots and element details, find elements, read or set text, click, type, press keys, scroll, drag and drop, select combo-box items, and capture screenshots. It also includes application start/stop and persistent UI memory tools.
 
-## UI Interaction
+## Try it out
 
-E.g. run get_snapshot and click on the number 7 button
+1. Start the MCP servers from your client.
+2. Call `GetPendingChanges` with a repository subpath, such as `\CSharpDevMCP`.
+3. For UI automation, call `GetApplicationsNames`, select a window with `SetApplicationName` if needed, then call `GetSnapshot` and interact with elements using their returned references.
+
+For a code review, ask your assistant to review the output of `GetPendingChanges` or `GetBranchChanges` and use `GetPastLessons` or `GetPastLessonsBranch` for relevant review guidance.
