@@ -72,6 +72,13 @@ var server = builder.Build();
 
 if (Debugger.IsAttached)
 {
+    var testVideo = new VideoCaptureStopStartMCP();
+    testVideo.StartApplicationsCapture();
+
+    Console.WriteLine("Waiting keypress");
+    Console.ReadKey();
+    testVideo.StopApplicationsCapture();
+
     var session = new SessionManager();
     var registry = new ElementRegistry();
     var snapshot = new SnapshotBuilder(registry);

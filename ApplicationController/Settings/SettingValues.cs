@@ -5,6 +5,7 @@ internal class SettingValues
     public string ApplicationName { get; set; } = "";
     public List<string> ApplicationNamePrefixes { get; set; } = [];
     public string ServerInstructions { get; set; } = "";
+    public string VideoCapturePath { get; set; } = "";
 
     public List<Application> Applications { get; set; } = [];
 }

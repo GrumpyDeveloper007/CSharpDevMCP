@@ -27,7 +27,7 @@ Create `CSharpDevMCP\local.settings.json`. `PathToSolution` should be the root d
 
 ### ApplicationController
 
-Create `ApplicationController\local.settings.json`. `ApplicationName` is the window title of the application to control. `Applications` can be used by the application start/stop tools to map names to executable paths.
+Create `ApplicationController\local.settings.json`. `ApplicationName` is the window title of the application to control. `Applications` maps application names to executable paths for the application start/stop and video capture tools. `VideoCapturePath` is the base MP4 output path; a date/time prefix and the names of running configured applications are added to each capture filename. Captures automatically stop after 30 minutes.
 
 ```json
 {
@@ -35,6 +35,7 @@ Create `ApplicationController\local.settings.json`. `ApplicationName` is the win
     "ApplicationName": "Calculator",
     "ApplicationNamePrefixes": [],
     "ServerInstructions": "",
+    "VideoCapturePath": "C:\\captures\\capture.mp4",
     "Applications": [
       {
         "Name": "Calculator",
